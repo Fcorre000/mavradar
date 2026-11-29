@@ -1,6 +1,6 @@
 import type { DocumentData } from 'firebase/firestore';
 
-import type { CrossingReading, ReportedState } from '@/domain/types';
+import type { BlockageEvent, CrossingReading, HistoryStats, ReportedState } from '@/domain/types';
 
 // Kept apart from firestore-source.ts so Jest can load it without initializing Firebase.
 
@@ -32,4 +32,22 @@ export function toReading(crossingId: string, d: DocumentData): CrossingReading 
     sensorName: d.sensor?.name ?? 'Sensor',
     sensorBatteryOk: d.sensor?.batteryOk ?? true,
   };
+}
+
+/**
+ * Maps a crossings/{usdotId}/events/{id} document (contract/schemas/firestore/blockage-event.schema.json)
+ * to a BlockageEvent.
+ */
+export function toBlockage(crossingId: string, id: string, d: DocumentData): BlockageEvent {
+  return { id, crossingId, start: ms(d.start) ?? 0, durationMin: d.durationMin, stopped: d.stopped };
+}
+
+/**
+ * Maps a crossings/{usdotId}/summary/{7d or 30d} document (contract/schemas/firestore/history-summary.schema.json)
+ * to HistoryStats. No document yet (a crossing with no history) reads as no blockages.
+ */
+export function toHistoryStats(d: DocumentData | undefined, days: 7 | 30): HistoryStats {
+  if (!d) return { count: 0, typicalMin: null, typicalStoppedMin: null, longest: null, hours: Array(24).fill(0), perDay: Array(days).fill(0) };
+  const longest = d.longest ? { durationMin: d.longest.durationMin, stopped: d.longest.stopped } : null;
+  return { count: d.count, typicalMin: d.typicalMin, typicalStoppedMin: d.typicalStoppedMin, longest, hours: d.hours, perDay: d.perDay };
 }

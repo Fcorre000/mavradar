@@ -9,7 +9,7 @@ service cloud.firestore {
       match /events/{eventId} {
         allow read: if request.auth != null;
       }
-      match /summary/ {range}{
+      match /summary/{range}{
         allow get: if request.auth !=null
         && range in ['7d', '30d'];
       }

@@ -161,12 +161,18 @@ export class DemoEngine implements CrossingSource {
   }
 
   async getHistory(crossingId: string, rangeDays: 7 | 30): Promise<HistoryStats> {
-    const { count, typicalMin, longest, hours } = this.stats(crossingId, rangeDays);
-    return { count, typicalMin, longest: longest && { durationMin: longest.durationMin, stopped: longest.stopped }, hours };
+    const { count, typicalMin, typicalStoppedMin, longest, hours, perDay } = this.stats(crossingId, rangeDays);
+    const longestSummary = longest && { durationMin: longest.durationMin, stopped: longest.stopped };
+    return { count, typicalMin, typicalStoppedMin, longest: longestSummary, hours, perDay };
   }
 
   async getBlockages(crossingId: string, rangeDays: 7 | 30): Promise<BlockageEvent[]> {
     return this.stats(crossingId, rangeDays).events;
+  }
+
+  async getLastBlockage(crossingId: string): Promise<BlockageEvent | null> {
+    const mine = this.events.filter((ev) => ev.crossingId === crossingId);
+    return mine.reduce<BlockageEvent | null>((last, ev) => (!last || ev.start > last.start ? ev : last), null);
   }
 
   /** The same window History always used: the days ending at midnight tonight, on the demo clock. */

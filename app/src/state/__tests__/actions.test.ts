@@ -7,7 +7,21 @@ import { getState } from '../store';
 import type { SourceSnapshot } from '@/domain/types';
 import type { AppState } from '../store';
 
+
 // Mock the data source and capture its subscriber.
+
+jest.mock('firebase/auth', () => ({
+  onAuthStateChanged: jest.fn(),
+  signInAnonymously: jest.fn(),
+}));
+
+jest.mock('@/lib/firebase', () => ({
+  auth: {
+    currentUser: null,
+    authStateReady: jest.fn().mockResolvedValue(undefined),
+  },
+}));
+
 jest.mock('@/data', () => ({
   source: {
     kind: 'demo',

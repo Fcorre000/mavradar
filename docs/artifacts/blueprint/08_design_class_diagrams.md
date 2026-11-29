@@ -609,17 +609,24 @@ export interface CrossingSource {
   getHistory(crossingId: string, rangeDays: 7 | 30): Promise<HistoryStats>;
   /** The finished blockages in the same window, newest first. A separate read. */
   getBlockages(crossingId: string, rangeDays: 7 | 30): Promise<BlockageEvent[]>;
+  /** The crossing's most recent finished blockage. One record. */
+  getLastBlockage(crossingId: string): Promise<BlockageEvent | null>;
 }
 
-// domain/types.ts: the summary document's fields that History shows
+// domain/types.ts: the summary document's fields the screens show
 export interface HistoryStats {
   count: number;
   typicalMin: number | null;
+  typicalStoppedMin: number | null;
   longest: { durationMin: number; stopped: boolean } | null;
   /** Average blockages in each hour of the day, midnight first. 24 values. */
   hours: number[];
+  /** Blockages per calendar day, oldest first, ending today. */
+  perDay: number[];
 }
 ```
+
+**Changed in A5 (2026-11-29):** Status and the crossing sheet read their numbers from `getHistory` too (the typical times and the 7 day bars), and "Last blockage" from `getLastBlockage`, so the live source never streams a crossing's whole history. In live mode the snapshot's `events` holds only today's blockages, for the timeline. An app open costs a few small reads per crossing, however many blockages it has had.
 
 **Changed in A4 (2026-11-28):** History's list of blockages has its own method, `getBlockages`, because the summary document (`history-summary` in `contract/`) holds only the numbers. A live source reads the two separately, so a slow or failed read of one doesn't hold up the other. `HistoryStats` follows the summary document: `typicalMin` is null with too little history, and `longest` is one object or null.
 
