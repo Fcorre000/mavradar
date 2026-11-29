@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Pattern, Rect } from 'react-native-svg';
@@ -11,10 +11,10 @@ import { StateIcon } from '@/components/state-icon';
 import { T } from '@/components/text';
 import { plateShadow } from '@/constants/styles';
 import { HistoryColors } from '@/constants/theme';
+import { source } from '@/data';
 import { crossingById } from '@/domain/crossings';
-import { blockageStats } from '@/domain/stats';
 import { formatTime, startOfDay } from '@/domain/time';
-import type { BlockageEvent } from '@/domain/types';
+import type { BlockageEvent, HistoryStats } from '@/domain/types';
 import { useScheme, useStyle, useTheme } from '@/hooks/use-theme';
 import { setUi, useApp, visibleCrossings } from '@/state/store';
 
@@ -36,13 +36,35 @@ export default function HistoryScreen() {
   const range = useApp((s) => s.ui.historyRange);
   const forceEmpty = useApp((s) => s.demo.historyEmpty);
   const [picking, setPicking] = useState(false);
+  const [stats, setStats] = useState<HistoryStats | null>(null);
+  const [blockages, setBlockages] = useState<BlockageEvent[]>([]);
 
   const crossing = crossingById(crossingId);
-  const stats = useMemo(() => blockageStats(allEvents, crossing.id, today + DAY - 1, range), [allEvents, crossing.id, today, range]);
-  const empty = forceEmpty || stats.count === 0;
-  const max = Math.max(...stats.hours);
-  const peak = stats.hours.indexOf(max);
-  const sections = useMemo(() => byDay(stats.events, today), [stats.events, today]);
+  // Two reads, so a slow one doesn't hold up the other. Each drops an answer that arrives after the
+  // crossing or range changed. allEvents and today aren't read here: they re-read when a blockage
+  // finishes or the day turns over.
+  useEffect(() => {
+    let current = true;
+    source.getHistory(crossing.id, range).then((s) => {
+      if (current) setStats(s);
+    });
+    return () => {
+      current = false;
+    };
+  }, [allEvents, crossing.id, today, range]);
+  useEffect(() => {
+    let current = true;
+    source.getBlockages(crossing.id, range).then((b) => {
+      if (current) setBlockages(b);
+    });
+    return () => {
+      current = false;
+    };
+  }, [allEvents, crossing.id, today, range]);
+  const hours = stats?.hours ?? [];
+  const max = Math.max(...hours);
+  const peak = hours.indexOf(max);
+  const sections = useMemo(() => byDay(blockages, today), [blockages, today]);
 
   const pickerOptions = [...crossings]
     .sort((a, b) => Number(following.includes(b.id)) - Number(following.includes(a.id)) || a.name.localeCompare(b.name))
@@ -77,13 +99,14 @@ export default function HistoryScreen() {
         />
       </View>
 
-      {empty ? (
+      {/* Until the numbers arrive the screen stays blank: "No blockages" would be a guess. */}
+      {forceEmpty || stats?.count === 0 ? (
         <View style={styles.empty}>
           <ClockIcon size={44} color={theme.textSecondary} />
           <T v="stateLine">No blockages recorded yet.</T>
           <T color={theme.textSecondary}>History starts from when this sensor went live on [launch date].</T>
         </View>
-      ) : (
+      ) : stats === null ? null : (
         <SectionList
           sections={sections}
           keyExtractor={(ev) => ev.id}

@@ -1,6 +1,6 @@
 import { doc, onSnapshot } from 'firebase/firestore';
 
-import type { Connection, CrossingReading, SourceSnapshot } from '@/domain/types';
+import type { BlockageEvent, Connection, CrossingReading, HistoryStats, SourceSnapshot } from '@/domain/types';
 import { db } from '@/lib/firebase';
 
 import { toReading } from './firestore-mapping';
@@ -47,5 +47,15 @@ export class FirestoreSource implements CrossingSource {
       unsubscribes.forEach((u) => u());
       clearInterval(ticker);
     };
+  }
+
+  /** Placeholder until A5 reads crossings/{usdotId}/summary/{7d or 30d}. */
+  async getHistory(): Promise<HistoryStats> {
+    return { count: 0, typicalMin: null, longest: null, hours: Array(24).fill(0) };
+  }
+
+  /** Placeholder until A5 reads the finished blockages in crossings/{usdotId}/events. */
+  async getBlockages(): Promise<BlockageEvent[]> {
+    return [];
   }
 }
