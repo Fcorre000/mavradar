@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { demoEngine } from '@/data';
+import { demoEngine, source } from '@/data';
 import type { DemoControls } from '@/data/demo-engine';
 import type { AlertMemory, AlertType, PermissionState } from '@/domain/alerts';
 import { LAUNCH_CROSSING, DEMO_CROSSINGS } from '@/domain/crossings';
@@ -46,7 +46,16 @@ export interface AppState {
 }
 
 const initialState: AppState = {
-  snapshot: demoEngine.snapshot(),
+  snapshot: 
+     source.kind === 'demo' ? demoEngine.snapshot()
+     : {
+        now: Date.now(),
+        connection: 'server',
+        lastSyncAt: 0,
+        readings: {},
+        events: [],
+      },
+    
   controls: demoEngine.controls(),
   prefs: defaultPrefs,
   prefsLoaded: false,

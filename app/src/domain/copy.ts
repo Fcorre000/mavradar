@@ -1,8 +1,7 @@
 import { DETOUR } from './crossings';
 import type { Effective } from './freshness';
-import { blockageStats } from './stats';
 import { formatAgo, formatDuration, formatTime, minutesBetween } from './time';
-import type { BlockageEvent, Crossing, CrossingReading, CrossingState } from './types';
+import type { Crossing, CrossingReading, CrossingState, HistoryStats } from './types';
 
 export const STATE_WORD: Record<CrossingState, string> = {
   clear: 'Clear',
@@ -163,15 +162,14 @@ export interface TypicalCopy {
 }
 
 /**
- * How long blockages here usually last, from the last 30 days (`blockageStats`, the same numbers
+ * How long blockages here usually last, from the last 30 days' stats (`getHistory`, the same numbers
  * History and the crossing sheet show). Stopped trains are compared with stopped trains only and
  * say so. It reports the past and never predicts when this one will clear. Null outside Blocked
  * and Stopped, or with too little history.
  */
-export function typicalCopy(e: Effective, events: BlockageEvent[], crossingId: string, now: number): TypicalCopy | null {
-  if (e.state !== 'blocked' && e.state !== 'stopped') return null;
+export function typicalCopy(e: Effective, stats: Pick<HistoryStats, 'typicalMin' | 'typicalStoppedMin'> | undefined, now: number): TypicalCopy | null {
+  if (!stats || (e.state !== 'blocked' && e.state !== 'stopped')) return null;
   const stopped = e.state === 'stopped';
-  const stats = blockageStats(events, crossingId, now, 30);
   const typicalMin = stopped ? stats.typicalStoppedMin : stats.typicalMin;
   if (typicalMin === null) return null;
   const typical = formatDuration(typicalMin);

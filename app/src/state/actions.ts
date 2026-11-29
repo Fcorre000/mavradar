@@ -1,4 +1,5 @@
-import { Appearance, Linking, Platform, Share } from 'react-native';
+import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+import { AppState as RNAppState, Appearance, Linking, Platform, Share } from 'react-native';
 
 import type { StyleId } from '@/constants/styles';
 import { demoEngine, source } from '@/data';
@@ -15,6 +16,7 @@ import { loadPrefs, localDay, savePrefs, type Prefs } from './prefs';
 import { getState, setState, setUi, type AppState } from './store';
 import type {DevicePreferences} from '@/lib/device-doc';
 import {canFollowCrossing, FOLLOW_LIMIT_MESSAGE} from '@/domain/follow-limit';
+import { auth } from '@/lib/firebase';
 
 let started = false;
 
@@ -35,7 +37,26 @@ export function startApp(onOpenCrossing: (crossingId: string) => void) {
       })
       .catch(() => {});
   });
-  source.subscribe(onSnapshot);
+  if (source.kind === 'live') {
+    // Firestore only answers a signed-in user. Subscribe as soon as there is one. If signing in
+    // fails (a first launch with no network), try again each time the app comes to the foreground.
+    let subscribed = false;
+    onAuthStateChanged(auth, (user) => {
+      if (user && !subscribed) {
+        subscribed = true;
+        source.subscribe(onSnapshot);
+      }
+    });
+    const signIn = () => {
+      if (!auth.currentUser) signInAnonymously(auth).catch(() => {});
+    };
+    auth.authStateReady().then(signIn);
+    RNAppState.addEventListener('change', (state) => {
+      if (state === 'active') signIn();
+    });
+  } else {
+    source.subscribe(onSnapshot);
+  }
   onAlertTapped((crossingId) => {
     openCrossingFromNotification(crossingId, onOpenCrossing);
   });

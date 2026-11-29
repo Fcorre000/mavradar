@@ -9,7 +9,21 @@ import type { AppState } from '../store';
 import { FOLLOW_LIMIT_MESSAGE } from '@/domain/follow-limit';
 import { LAUNCH_CROSSING } from '@/domain/crossings';
 
+
 // Mock the data source and capture its subscriber.
+
+jest.mock('firebase/auth', () => ({
+  onAuthStateChanged: jest.fn(),
+  signInAnonymously: jest.fn(),
+}));
+
+jest.mock('@/lib/firebase', () => ({
+  auth: {
+    currentUser: null,
+    authStateReady: jest.fn().mockResolvedValue(undefined),
+  },
+}));
+
 jest.mock('@/data', () => ({
   source: {
     kind: 'demo',

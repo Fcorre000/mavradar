@@ -35,11 +35,16 @@ export interface BlockageStats {
  * agree. The window covers `days` calendar days, today included: it starts at local midnight
  * `days - 1` days ago. A live source's server-side summary must use the same definitions.
  */
+/** Local midnight `days - 1` days before `now`: where a `days`-long window that includes today starts. */
+export function windowStart(now: number, days: number): number {
+  const start = new Date(startOfDay(now));
+  start.setDate(start.getDate() - (days - 1));
+  return start.getTime();
+}
+
 export function blockageStats(events: BlockageEvent[], crossingId: string, now: number, days: number): BlockageStats {
   const today = startOfDay(now);
-  const start = new Date(today);
-  start.setDate(start.getDate() - (days - 1));
-  const from = start.getTime();
+  const from = windowStart(now, days);
   const mine = events.filter((ev) => ev.crossingId === crossingId && ev.start >= from && ev.start <= now).sort((a, b) => b.start - a.start);
 
   const hours = Array<number>(24).fill(0);

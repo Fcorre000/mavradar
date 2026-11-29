@@ -18,6 +18,7 @@ import { DISCLAIMER, sensorLine, shareText, statusCopy, typicalCopy } from '@/do
 import { crossingById } from '@/domain/crossings';
 import { effectiveState } from '@/domain/freshness';
 import { formatTime } from '@/domain/time';
+import { useSourceRead } from '@/hooks/use-source-read';
 import { useScheme, useStyle, useTheme } from '@/hooks/use-theme';
 import { demo, DIRECTIONS_APP, dismissTip, openDirections, shareStatus, toggleFollow } from '@/state/actions';
 import { setUi, useApp } from '@/state/store';
@@ -43,10 +44,13 @@ export default function StatusScreen() {
   const isFollowing = following.includes(crossing.id);
   const e = effectiveState(snapshot.readings[crossing.id], snapshot);
   const copy = statusCopy(crossing, e, snapshot.now, isFollowing);
-  const typical = typicalCopy(e, snapshot.events, crossing.id, snapshot.now);
+  // Read again when a blockage finishes (snapshot.events is a new array only then, never on the tick).
+  const month = useSourceRead(() => source.getHistory(crossing.id, 30), [crossing.id, snapshot.events]);
+  const last = useSourceRead(() => source.getLastBlockage(crossing.id), [crossing.id, snapshot.events]);
+  const typical = typicalCopy(e, month, snapshot.now);
   const events = snapshot.events.filter((ev) => ev.crossingId === crossing.id);
-  const last = events[events.length - 1];
-  const lastText = last ? `${formatTime(last.start)} · ${last.durationMin} min · ${last.stopped ? 'stopped' : 'moving'}` : 'None recorded yet';
+  const lastText =
+    last === undefined ? '…' : last ? `${formatTime(last.start)} · ${last.durationMin} min · ${last.stopped ? 'stopped' : 'moving'}` : 'None recorded yet';
   const disclaimer = (
     <T v="disclaimer" color={theme.textSecondary}>
       {DISCLAIMER}
