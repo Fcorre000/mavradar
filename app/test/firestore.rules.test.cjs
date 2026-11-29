@@ -113,24 +113,50 @@ test('rejects another user updating device', async () => {
   );
 });
 
-test('allows authenticated summary reads', async () => {
-  const summaryPath = 'crossings/794980D/summary/7d';
+test('allows authenticated 7-day and 30-day summary reads', async () => {
+  for (const range of ['7d', '30d']) {
+    const summaryPath = `crossings/794980D/summary/${range}`;
+
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(
+        doc(context.firestore(), summaryPath),
+        { count: 3 }
+      );
+    });
+
+    await assertSucceeds(
+      getDoc(
+        doc(
+          env.authenticatedContext('user-1').firestore(),
+          summaryPath
+        )
+      )
+    );
+  }
+});
+
+test('allows authenticated crossing status reads', async () => {
+  const crossingPath = 'crossings/794980D';
 
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(
-      doc(context.firestore(), summaryPath),
-      { count: 3 }
+      doc(context.firestore(), crossingPath),
+      {
+        state: 'blocked',
+        sensor: {
+          name: 'Crossing node',
+          batteryOk: true,
+        },
+      }
     );
   });
 
-  await assertSucceeds(
-    getDoc(
-      doc(
-        env.authenticatedContext('user-1').firestore(),
-        summaryPath
-      )
-    )
+  const crossingRef = doc(
+    env.authenticatedContext('user-1').firestore(),
+    crossingPath
   );
+
+  await assertSucceeds(getDoc(crossingRef));
 });
 
 test('rejects unauthenticated device writes', async () => {
@@ -141,4 +167,77 @@ test('rejects unauthenticated device writes', async () => {
   );
 
   await assertFails(setDoc(ref, deviceData()));
+});
+
+test('allows authenticated blockage event reads', async () => {
+  const eventPath = 'crossings/794980D/events/example-stopped';
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(
+      doc(context.firestore(), eventPath),
+      {
+        start: new Date('2026-11-28T12:00:00Z'),
+        durationMin: 12.5,
+        stopped: true,
+      }
+    );
+  });
+
+  await assertSucceeds(
+    getDoc(
+      doc(
+        env.authenticatedContext('user-1').firestore(),
+        eventPath
+      )
+    )
+  );
+});
+
+test('rejects unauthenticated crossing and history reads', async () => {
+  const paths = [
+    'crossings/794980D',
+    'crossings/794980D/summary/7d',
+    'crossings/794980D/summary/30d',
+    'crossings/794980D/events/example-stopped',
+  ];
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    for (const documentPath of paths) {
+      await setDoc(
+        doc(context.firestore(), documentPath),
+        { test: true }
+      );
+    }
+  });
+
+  for (const documentPath of paths) {
+    await assertFails(
+      getDoc(
+        doc(
+          env.unauthenticatedContext().firestore(),
+          documentPath
+        )
+      )
+    );
+  }
+});
+
+test('rejects client writes to crossing data', async () => {
+  const paths = [
+    'crossings/794980D',
+    'crossings/794980D/summary/7d',
+    'crossings/794980D/events/example-stopped',
+  ];
+
+  for (const documentPath of paths) {
+    await assertFails(
+      setDoc(
+        doc(
+          env.authenticatedContext('user-1').firestore(),
+          documentPath
+        ),
+        { test: true }
+      )
+    );
+  }
 });

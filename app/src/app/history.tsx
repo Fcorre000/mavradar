@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, SectionList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Pattern, Rect } from 'react-native-svg';
@@ -28,7 +28,6 @@ export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   const bottomInset = useBottomInset();
   // Only the event list and the date: History doesn't need the per-second freshness tick.
-  const allEvents = useApp((s) => s.snapshot.events);
   const today = useApp((s) => startOfDay(s.snapshot.now));
   const crossings = useApp(visibleCrossings);
   const following = useApp((s) => s.prefs.following);
@@ -38,11 +37,15 @@ export default function HistoryScreen() {
   const [picking, setPicking] = useState(false);
 
   const crossing = crossingById(crossingId);
-  const stats = useMemo(() => source.getHistory(crossing.id, today + DAY - 1, range), [allEvents, crossing.id, today, range]);
+  const stats = source.getHistory(
+  crossing.id,
+  today + DAY - 1,
+  range
+);
   const empty = forceEmpty || stats.count === 0;
   const max = Math.max(...stats.hours);
   const peak = stats.hours.indexOf(max);
-  const sections = useMemo(() => byDay(stats.events, today), [stats.events, today]);
+  const sections = byDay(stats.events, today);
 
   const pickerOptions = [...crossings]
     .sort((a, b) => Number(following.includes(b.id)) - Number(following.includes(a.id)) || a.name.localeCompare(b.name))

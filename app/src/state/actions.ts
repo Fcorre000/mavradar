@@ -14,6 +14,9 @@ import { withThemeTransition } from '@/lib/theme-transition';
 import { loadPrefs, localDay, savePrefs, type Prefs } from './prefs';
 import { getState, setState, setUi, type AppState } from './store';
 import type {DevicePreferences} from '@/lib/device-doc';
+import { signInAnonymously } from 'firebase/auth';
+
+import { auth } from '@/lib/firebase';
 
 let started = false;
 
@@ -34,7 +37,24 @@ export function startApp(onOpenCrossing: (crossingId: string) => void) {
       })
       .catch(() => {});
   });
-  source.subscribe(onSnapshot);
+ if (source.kind === 'live') {
+  void (async () => {
+    try {
+      await auth.authStateReady();
+
+      if (!auth.currentUser) {
+        await signInAnonymously(auth);
+      }
+
+      source.subscribe(onSnapshot);
+    } catch (error) {
+      console.error('Unable to authenticate for live crossing data', error);
+    }
+  })();
+  } 
+  else {
+    source.subscribe(onSnapshot);
+  }
   onAlertTapped((crossingId) => {
     setUi({ statusCrossingId: crossingId });
     onOpenCrossing(crossingId);

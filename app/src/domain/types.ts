@@ -59,13 +59,4 @@ export interface SourceSnapshot {
   events: BlockageEvent[];
 }
 
-export interface HistoryStats {
-  count: number;
-  typicalMin: number | null;
-  longest:{
-    durationMin: number;
-    stopped: boolean;
-  } | null;
-  hours: number[];
-  events: BlockageEvent[];
-}
+export type HistoryStats = import('./stats').BlockageStats;

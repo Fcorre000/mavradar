@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 
 // Values come from the Firebase console (a Web app registered in the mavradar project).
 // They are not secrets, but they live in app/.env and EAS env vars rather than source so
@@ -25,3 +25,14 @@ export const auth = isFirstInit
   : getAuth(app);
 
 export const db = getFirestore(app);
+
+if (
+  __DEV__ &&
+  process.env.EXPO_PUBLIC_USE_FIRESTORE_EMULATOR === 'true' &&
+  isFirstInit
+) {
+  const host =
+    process.env.EXPO_PUBLIC_FIRESTORE_EMULATOR_HOST ?? '127.0.0.1';
+
+  connectFirestoreEmulator(db, host, 8080);
+}
