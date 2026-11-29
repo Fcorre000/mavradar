@@ -2,6 +2,7 @@
 root with: firebase emulators:exec --only firestore "cd server && uv run pytest -m emulator"
 """
 
+import asyncio
 import base64
 import json
 import os
@@ -16,6 +17,7 @@ import pytest
 from google.cloud.firestore import AsyncClient
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from app.api.deps import get_clock
 from app.contract import (
     AlertMode,
     BlockageEventDoc,
@@ -31,6 +33,7 @@ from app.contract import (
 )
 from app.domain.crossing_state import AlertKind
 from app.domain.stats import Blockage, blockage_summary
+from app.main import app
 from app.repositories.base import AlertRecord, EventRecord, MissingDocument, OpenBlockage
 from app.repositories.firestore import (
     FirestoreAlertRecords,
@@ -40,6 +43,10 @@ from app.repositories.firestore import (
     FirestoreTokenRegistry,
     _set,  # pyright: ignore[reportPrivateUsage]  (test setup only)
 )
+from app.services.device_sync import DeviceSync
+from app.services.subscriptions import SubscriptionMap
+from tests.test_blockage_checks import GOOD, TASK_AUTH, running
+from tests.test_heartbeats import heartbeat
 
 pytestmark = pytest.mark.emulator
 
@@ -320,7 +327,7 @@ async def test_marking_a_node_offline_and_reloading_last_seen() -> None:
 
     data = await read(client, f"nodes/{node_id}")
     assert data is not None and data["status"] == "offline"
-    assert (await repo.last_seen_all())[node_id] == T
+    assert (await repo.load_all())[node_id].last_seen_at == T
     with pytest.raises(MissingDocument):
         await repo.mark_offline(f"node-{uuid4().hex[:8]}")
 
@@ -376,3 +383,110 @@ async def test_load_state_skips_a_document_that_breaks_the_contract() -> None:
     await _set(client.collection("crossings").document(crossing_id), {"state": "flying"})
 
     assert await FirestoreCrossingRepository(client).load_state(crossing_id) is None
+
+
+# The follower sync and the offline check (S6)
+
+
+def device_data(crossing_id: str, at: datetime, **change: object) -> dict[str, object]:
+    """A device document as the app writes it."""
+    data: dict[str, object] = {
+        "uid": "uid",
+        "platform": "android",
+        "updatedAt": at,
+        "subscriptions": [crossing_id],
+        "minBlockMin": 1,
+    }
+    return {**data, **change}
+
+
+@pytest.mark.anyio
+async def test_the_registry_loads_every_device_and_skips_a_broken_one() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    crossing_id = f"9{uuid4().int % 10**5:05d}D"
+    good, broken = f"tok-{uuid4().hex}", f"tok-{uuid4().hex}"
+    await _set(client.collection("devices").document(good), device_data(crossing_id, T))
+    await _set(client.collection("devices").document(broken), {"uid": "uid", "platform": "toaster"})
+
+    devices = {d.token: d for d in await FirestoreTokenRegistry(client).load_all()}
+
+    assert devices[good].doc.subscriptions == [crossing_id]
+    assert broken not in devices
+
+
+@pytest.mark.anyio
+async def test_changed_since_finds_only_newer_devices_oldest_first() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    base = datetime.now(UTC) + timedelta(days=365)  # later than anything another test wrote
+    crossing_id = f"9{uuid4().int % 10**5:05d}C"
+    old, newer, newest = (f"tok-{uuid4().hex}" for _ in range(3))
+    await _set(client.collection("devices").document(old), device_data(crossing_id, base))
+    await _set(
+        client.collection("devices").document(newest), device_data(crossing_id, base + timedelta(seconds=2))
+    )
+    await _set(
+        client.collection("devices").document(newer), device_data(crossing_id, base + timedelta(seconds=1))
+    )
+
+    changed = await FirestoreTokenRegistry(client).changed_since(base + timedelta(seconds=1))
+
+    mine = [d.token for d in changed if d.token in (old, newer, newest)]  # the emulator is shared
+    assert mine == [newer, newest]
+
+
+@pytest.mark.anyio
+async def test_nodes_load_back_into_the_contract_model() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    repo = FirestoreNodeRepository(client)
+    node_id = f"node-{uuid4().hex[:8]}"
+    await repo.save_health(node_id, a_node())
+
+    assert (await repo.load_all())[node_id] == a_node()
+
+
+def write_now(path: str, data: dict[str, object]) -> None:
+    """From a test that runs the app: a fresh client per call, since each asyncio.run is a new loop."""
+
+    async def go() -> None:
+        await _set(AsyncClient(project="mavradar-4a74a").document(path), data)
+
+    asyncio.run(go())
+
+
+def read_now(path: str) -> dict[str, object] | None:
+    return asyncio.run(read(AsyncClient(project="mavradar-4a74a"), path))
+
+
+def test_a_follow_and_an_unfollow_reach_the_map_through_firestore() -> None:
+    crossing_id = f"9{uuid4().int % 10**5:05d}F"
+    token = f"tok-{uuid4().hex}"
+
+    with running(firestore=True, follow=False) as s:
+        subscriptions = cast(SubscriptionMap, app.state.subscriptions)
+        # Just after anything the startup load saw, so earlier runs' documents can't hide this one.
+        synced = cast(DeviceSync, app.state.device_sync).last_sync
+        later = max(synced or T, datetime.now(UTC)) + timedelta(minutes=1)
+        write_now(f"devices/{token}", device_data(crossing_id, later))
+
+        assert s.client.post("/tasks/sync-devices", headers=TASK_AUTH).status_code == 200
+        assert [d.token for d in subscriptions.followers(crossing_id)] == [token]
+
+        write_now(
+            f"devices/{token}", device_data(crossing_id, later + timedelta(minutes=1), subscriptions=[])
+        )
+        assert s.client.post("/tasks/sync-devices", headers=TASK_AUTH).status_code == 200
+        assert subscriptions.followers(crossing_id) == []
+
+
+def test_a_silent_node_is_written_offline_in_firestore() -> None:
+    with running(firestore=True, follow=False) as s:
+        assert s.client.post("/heartbeats", headers=GOOD, json=heartbeat(state="blocked")).status_code == 200
+        later = datetime.now(UTC) + timedelta(seconds=95)
+        app.dependency_overrides[get_clock] = lambda: lambda: later
+
+        assert s.client.post("/tasks/check-nodes", headers=TASK_AUTH).status_code == 200
+
+    crossing = read_now("crossings/794980D")
+    node = read_now("nodes/node-a")
+    assert crossing is not None and crossing["state"] == "sensorOffline"
+    assert node is not None and node["status"] == "offline"

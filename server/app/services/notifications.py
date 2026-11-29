@@ -17,7 +17,7 @@ from typing import Protocol, cast
 import firebase_admin  # pyright: ignore[reportMissingTypeStubs]
 from firebase_admin import exceptions, messaging  # pyright: ignore[reportMissingTypeStubs]
 
-from app.domain.alert_text import alert_text
+from app.domain.alert_text import alert_text, status_unknown_text
 from app.domain.crossing_state import AlertKind
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,12 @@ def alert_push(kind: AlertKind, crossing_id: str, at: datetime, channel: Channel
     title, body = alert_text(kind, crossing_id, at)
     # The app opens this crossing's Status when the alert is tapped (SD9).
     return Push(title, body, {"crossingId": crossing_id, "kind": kind}, channel)
+
+
+def status_unknown_push(crossing_id: str, last_seen: datetime | None) -> Push:
+    """Always on service-status: never urgent, never on the one-shot train-alerts channel."""
+    title, body = status_unknown_text(crossing_id, last_seen)
+    return Push(title, body, {"crossingId": crossing_id, "kind": "sensorOffline"}, Channel.SERVICE_STATUS)
 
 
 class SendResult(StrEnum):

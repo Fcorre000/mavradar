@@ -26,6 +26,12 @@ def clock(at: datetime) -> str:
     return f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
 
 
+def status_unknown_text(crossing_id: str, last_seen: datetime | None) -> tuple[str, str]:
+    """The once-per-outage note (SD6), worded like the app's own."""
+    since = f"No sensor data since {clock(last_seen)}." if last_seen else "No sensor data."
+    return f"{crossing_name(crossing_id)} status unknown", f"{since} Don't assume it's clear."
+
+
 def alert_text(kind: AlertKind, crossing_id: str, at: datetime) -> tuple[str, str]:
     """Title and body. `at` is when the change happened. "Blocked for N min" waits for S5, which
     tracks when a blockage started."""

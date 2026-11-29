@@ -5,7 +5,7 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
-from app.contract import BlockageEventDoc, CrossingDoc, HistorySummaryDoc, NodeDoc, NodeOnline
+from app.contract import BlockageEventDoc, CrossingDoc, DeviceDoc, HistorySummaryDoc, NodeDoc, NodeOnline
 from app.domain.crossing_state import AlertKind
 from app.repositories.base import (
     AlertRecord,
@@ -16,6 +16,7 @@ from app.repositories.base import (
     SummaryRange,
     ToldRecord,
 )
+from app.services.subscriptions import Device
 
 
 class MemoryAlertLog:
@@ -139,11 +140,23 @@ class MemoryAlertRecords(_Flaky):
 class MemoryTokenRegistry(_Flaky):
     def __init__(self) -> None:
         super().__init__()
+        self.docs: dict[str, DeviceDoc] = {}  # what the app has written
         self.removed: list[str] = []
+
+    async def load_all(self) -> list[Device]:
+        self._maybe_fail()
+        return [Device(token, doc) for token, doc in self.docs.items()]
+
+    async def changed_since(self, since: datetime) -> list[Device]:
+        self._maybe_fail()
+        changed = [Device(token, doc) for token, doc in self.docs.items() if doc.updated_at >= since]
+        return sorted(changed, key=lambda device: device.doc.updated_at)
 
     async def remove(self, tokens: Sequence[str]) -> None:
         self._maybe_fail()
         self.removed.extend(token for token in tokens if token not in self.removed)
+        for token in tokens:
+            self.docs.pop(token, None)
 
 
 class MemoryNodeRepository(_Flaky):
@@ -162,9 +175,9 @@ class MemoryNodeRepository(_Flaky):
             raise MissingDocument(node_id)
         self.docs[node_id] = doc.model_copy(update={"status": NodeOnline.OFFLINE})
 
-    async def last_seen_all(self) -> dict[str, datetime]:
+    async def load_all(self) -> dict[str, NodeDoc]:
         self._maybe_fail()
-        return {node_id: doc.last_seen_at for node_id, doc in self.docs.items()}
+        return dict(self.docs)
 
 
 def memory_repositories() -> Repositories:

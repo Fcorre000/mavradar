@@ -12,6 +12,7 @@ from uuid import UUID
 
 from app.contract import BlockageEventDoc, CrossingDoc, CrossingEventIn, HistorySummaryDoc, NodeDoc
 from app.domain.crossing_state import AlertKind
+from app.services.subscriptions import Device
 
 # push token -> the alert kinds that phone was sent during the current blockage
 ToldRecord = Mapping[str, frozenset[AlertKind]]
@@ -136,8 +137,17 @@ class AlertRecordStore(Protocol):
 
 
 class TokenRegistry(Protocol):
-    """devices/{fcmToken}, written by the app's registerDevice(). The server only deletes, and
-    only tokens FCM reported dead (SD3 messages 7 to 9). S6 adds loading and syncing."""
+    """devices/{fcmToken}, written by the app's registerDevice(). The server reads them into the
+    SubscriptionMap (SD8) and deletes only tokens FCM reported dead (SD3 messages 7 to 9)."""
+
+    async def load_all(self) -> list[Device]:
+        """Every device, at startup. A document that breaks the contract is skipped and logged."""
+        ...
+
+    async def changed_since(self, since: datetime) -> list[Device]:
+        """Devices whose updatedAt is at or after `since`, oldest first (SD8). At, not after, so a
+        write in the same instant as the last one seen is never missed; reading it twice is fine."""
+        ...
 
     async def remove(self, tokens: Sequence[str]) -> None:
         """Deleting a document that's already gone is fine, so a resend can redo this."""
@@ -155,8 +165,8 @@ class NodeRepository(Protocol):
         """Sets status to offline (UC3 step 5). Raises MissingDocument for a node never saved."""
         ...
 
-    async def last_seen_all(self) -> dict[str, datetime]:
-        """Every node's lastSeenAt, for the startup reload (SD6)."""
+    async def load_all(self) -> dict[str, NodeDoc]:
+        """Every node's saved document, for the startup reload (SD6, UC3 2a)."""
         ...
 
 

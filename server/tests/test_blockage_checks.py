@@ -119,18 +119,25 @@ def running(
     fcm: FakeFcmClient | None = None,
     queue: FakeTaskQueue | None = None,
     config: Settings | None = None,
+    follow: bool = True,
+    firestore: bool = False,
 ) -> Generator[Server]:
+    """firestore=True keeps the lifespan's own Firestore storage (the emulator) instead of memory."""
     server = Server(stores or memory_repositories(), fcm or FakeFcmClient(), queue or FakeTaskQueue())
     configured = config or settings()
     app.dependency_overrides[get_settings] = lambda: configured
     service = NotificationService(server.fcm, retry_delay_s=0)
     app.dependency_overrides[get_notification_service] = lambda: service
-    app.dependency_overrides[get_repositories] = lambda: server.stores
+    if not firestore:
+        app.dependency_overrides[get_repositories] = lambda: server.stores
     app.dependency_overrides[get_task_queue] = lambda: server.queue
     app.dependency_overrides[get_token_verifier] = lambda: server.verifier
     with TestClient(app, raise_server_exceptions=False) as c:
         server.client = c
-        server.follow()  # the follower sync is S6; until then each start begins with an empty map
+        if firestore:
+            server.stores = cast(Repositories, app.state.repositories)
+        if follow:
+            server.follow()  # straight into the map, skipping the follower sync (tested in S6)
         yield server
     app.dependency_overrides.clear()
 
