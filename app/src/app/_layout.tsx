@@ -1,5 +1,5 @@
 import { MaterialSymbols_400Regular } from '@expo-google-fonts/material-symbols/400Regular';
-import { DarkTheme, DefaultTheme, router, ThemeProvider, type Theme } from 'expo-router';
+import { DarkTheme, DefaultTheme, router, ThemeProvider, useRootNavigationState, type Theme } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -14,7 +14,7 @@ import { ThemeFade } from '@/components/theme-fade';
 import { Styles } from '@/constants/styles';
 import { useScheme, useTheme } from '@/hooks/use-theme';
 import { loadStyleFonts } from '@/lib/style-fonts';
-import { startApp } from '@/state/actions';
+import { startApp, handleColdStartNotification } from '@/state/actions';
 import { useApp } from '@/state/store';
 
 SplashScreen.preventAutoHideAsync();
@@ -22,6 +22,7 @@ SplashScreen.preventAutoHideAsync();
 export default function RootLayout() {
   const scheme = useScheme();
   const palette = useTheme();
+  const rootNavigationState = useRootNavigationState();
   const prefsLoaded = useApp((s) => s.prefsLoaded);
   const style = useApp((s) => s.prefs.style);
   // Loaded at runtime so no native rebuild is needed. Move to the expo-font config plugin
@@ -46,6 +47,29 @@ export default function RootLayout() {
   useEffect(() => {
     startApp(() => router.navigate('/'));
   }, []);
+
+  useEffect(() => {
+  if (
+    !rootNavigationState?.key ||
+    !prefsLoaded ||
+    !styleReady ||
+    (!fontsLoaded && !fontError)
+  ) {
+    return;
+  }
+
+  void handleColdStartNotification(
+    () => router.navigate('/'),
+  ).catch((error) => {
+    console.error('Cold-start notification error:', error);
+  });
+  }, [
+  rootNavigationState?.key,
+  prefsLoaded,
+  styleReady,
+  fontsLoaded,
+  fontError,
+  ]);
 
   useEffect(() => {
     if (fontError) console.warn('Brand font failed to load, using the system font', fontError);
