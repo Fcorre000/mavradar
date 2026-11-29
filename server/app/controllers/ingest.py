@@ -1,23 +1,25 @@
 """IngestController: runs the hot path for one event, in the order SD2 sets, then saves it (SD3).
-Also takes heartbeats (SD5), which record and save but never push."""
+Also takes heartbeats (SD5), which record and save but never push, and the blockage checks that
+send the blocked alert (SD4)."""
 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import assert_never
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import HTTPException, status
 
 from app.config import NodeConfig
 from app.contract import AlertMode, BlockageEventDoc, CrossingDoc, CrossingEventIn, HeartbeatIn, ReportedState
-from app.domain.crossing_state import is_legal
+from app.domain.crossing_state import AlertKind, is_legal
 from app.domain.stats import Blockage, blockage_summary, window_start
 from app.repositories.base import AlertRecord, EventRecord, MissingDocument, Repositories
 from app.services.alert_policy import AlertPolicy, Recipients
 from app.services.alert_rules import AlertContext
 from app.services.auth import Node
+from app.services.blockage_checks import BlockageCheckIn, BlockageChecks, CheckOutcome, task_name
 from app.services.crossing_tracker import ApplyOutcome, CrossingTracker, FinishedBlockage
 from app.services.event_log import EventLog, EventStatus, PendingRecords
 from app.services.node_monitor import NodeMonitor, Unsaved
@@ -43,6 +45,7 @@ class IngestController:
         node_ids: Sequence[str],
         *,
         monitor: NodeMonitor,
+        checks: BlockageChecks,
         save_retry_delays: Sequence[float] = SAVE_RETRY_DELAYS,
     ) -> None:
         self._event_log = event_log
@@ -56,6 +59,7 @@ class IngestController:
         self._tokens = repositories.tokens
         self._nodes = repositories.nodes
         self._monitor = monitor
+        self._checks = checks
         self._notifications = notifications
         # Both are for the authenticated node's crossing.
         self._alert_mode = alert_mode
@@ -92,6 +96,7 @@ class IngestController:
                     blockage_changed=True,
                     finished=pending.finished if pending else None,
                     dead_tokens=pending.dead_tokens if pending else (),
+                    checks_since=pending.checks_since if pending else None,
                 )
             case EventStatus.NEW:
                 try:
@@ -116,6 +121,7 @@ class IngestController:
                     # Stop sending to them now. Deleting devices/{token} comes with the saves; a
                     # restart would reload them from Firestore until that has worked.
                     self._subscriptions.drop(dead)
+                checks_since = self._open_blockage(event, outcome)
                 cleared = outcome.applied and event.to_state is ReportedState.CLEAR
                 if cleared:
                     # The blockage is over. Only now, after the cleared recipients were picked
@@ -125,9 +131,10 @@ class IngestController:
                     history=EventRecord(event, now, applied=outcome.applied),
                     alert=self._alert_record(event, outcome, recipients, report, now),
                     crossing_changed=outcome.applied,  # an out-of-order event goes to history only
-                    blockage_changed=told_changed or cleared,
+                    blockage_changed=told_changed or cleared or checks_since is not None,
                     finished=outcome.finished,
                     dead_tokens=dead,
+                    checks_since=checks_since,
                 )
                 self._event_log.mark_pushed(event.event_id, records)
             case _:
@@ -135,6 +142,19 @@ class IngestController:
 
         await self._save(event.crossing_id, records)
         self._event_log.mark_done(event.event_id)
+
+    def _open_blockage(self, event: CrossingEventIn, outcome: ApplyOutcome) -> datetime | None:
+        """A new blockage: open its record (SD4 message 1) and return its start, so its checks get
+        scheduled with the saves. A log-only one gets no checks, since they could never alert."""
+        if not outcome.applied or outcome.alert is not AlertKind.BLOCKED:
+            return None
+        reading = self._tracker.reading(event.crossing_id)
+        if reading is None or reading.since is None:
+            return None
+        self._alert_log.open_blockage(event.crossing_id, reading.since)
+        if event.log_only or self._alert_mode is AlertMode.LOG_ONLY:
+            return None
+        return reading.since
 
     @staticmethod
     def _alert_record(
@@ -186,6 +206,11 @@ class IngestController:
         fails the node gets a 503 and the event stays "pushed, not written", so the resend saves
         again without pushing. Each write is idempotent, so a retry just redoes them all."""
         writes: list[Callable[[], Awaitable[None]]] = []
+        since = records.checks_since
+        if since is not None:
+            # First, since the blocked alert depends on it. Task names make a redo harmless.
+            received_at = records.history.received_at
+            writes.append(lambda: self._checks.schedule(crossing_id, since, received_at))
         doc = self._crossing_doc(crossing_id)
         if records.crossing_changed and doc is not None:
             writes.append(lambda: self._crossings.save_state(crossing_id, doc))
@@ -296,15 +321,51 @@ class IngestController:
         )
 
     async def _sync_blockage(self, crossing_id: str) -> None:
-        """Makes the Firestore copy of who-was-told match memory: saved while a blockage is open,
+        """Makes the Firestore copy of the open blockage match memory: saved while it's open,
         deleted once it has ended. Matching memory, rather than replaying a change, keeps a late
         resend from bringing back a blockage that has since cleared."""
-        told = self._alert_log.who_was_told(crossing_id)
-        if not told:
+        blockage = self._alert_log.current(crossing_id)
+        if blockage is None:
             await self._alert_records.delete_blockage(crossing_id)
             return
-        reading = self._tracker.reading(crossing_id)
-        await self._alert_records.save_blockage(crossing_id, reading.since if reading else None, told)
+        since = blockage.since
+        if since is None:
+            reading = self._tracker.reading(crossing_id)
+            since = reading.since if reading else None
+        await self._alert_records.save_blockage(crossing_id, since, blockage.told)
+
+    async def post_blockage_check(self, check: BlockageCheckIn) -> None:
+        """SD4 messages 5 to 15. Returns once the alert is out and saved (200), or raises 503 so
+        Cloud Tasks retries. A retry sends nothing twice: who was told is already in memory."""
+        outcome = await self._checks.run_check(check, self._alert_mode)
+        if not outcome.still_open:
+            return
+        dead = tuple(outcome.report.dead) if outcome.report else ()
+        if dead:
+            self._subscriptions.drop(dead)
+        writes: list[Callable[[], Awaitable[None]]] = [lambda: self._sync_blockage(check.crossing_id)]
+        record = self._check_record(check, outcome)
+        if record is not None:
+            # One alert record per check, keyed like its task, so a retry rewrites the same one.
+            record_id = uuid5(NAMESPACE_URL, task_name(check.crossing_id, check.since, check.minimum))
+            writes.append(lambda: self._alert_records.record_alert(record_id, record))
+        if dead:
+            writes.append(lambda: self._remove_tokens(dead))
+        await self._run(check.crossing_id, writes)
+
+    @staticmethod
+    def _check_record(check: BlockageCheckIn, outcome: CheckOutcome) -> AlertRecord | None:
+        if outcome.recipients is None or outcome.report is None:
+            return None
+        return AlertRecord(
+            crossing_id=check.crossing_id,
+            kind=AlertKind.BLOCKED,
+            channel=outcome.recipients.channel.value,
+            delivered=len(outcome.report.delivered),
+            dead=len(outcome.report.dead),
+            failed=len(outcome.report.failed),
+            sent_at=datetime.now(UTC),
+        )
 
     async def _add_blockage(self, crossing_id: str, blockage_id: UUID, finished: FinishedBlockage) -> None:
         doc = BlockageEventDoc(

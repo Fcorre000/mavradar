@@ -12,6 +12,7 @@ from app.services.alert_rules import (
     CommuteWindowRule,
     LatenessRule,
     LogOnlyRule,
+    MinimumBlockageRule,
     QuietHoursRule,
     ToldAlreadyRule,
 )
@@ -26,6 +27,7 @@ HOT_PATH_RULES: tuple[AlertRule, ...] = (
     AlertTypeRule(),
     QuietHoursRule(),
     CommuteWindowRule(),
+    MinimumBlockageRule(),
     ToldAlreadyRule(),
 )
 
@@ -42,9 +44,9 @@ class AlertPolicy:
         self._rules = rules
 
     def recipients(self, ctx: AlertContext) -> Recipients:
-        if ctx.kind is AlertKind.BLOCKED:
+        if ctx.kind is AlertKind.BLOCKED and ctx.minimum is None:
             # Blocked waits for each device's minimum blockage time, so it goes out from the
-            # 1, 3 and 5 minute checks (SD4, S5), never from the event itself.
+            # 1, 3 and 5 minute checks (SD4), never from the event itself.
             return Recipients([], Channel.TRAIN_ALERTS)
         tokens = [
             device.token

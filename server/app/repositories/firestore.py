@@ -1,18 +1,31 @@
 """The Firestore repositories. Only ever called after the push (SD3): nothing here is on the path
 an alert waits for."""
 
+import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore import AsyncClient, AsyncDocumentReference
 from google.cloud.firestore_v1.base_query import FieldFilter
+from pydantic import ValidationError
 
 from app.contract import BlockageEventDoc, CrossingDoc, HistorySummaryDoc, NodeDoc, NodeOnline
-from app.repositories.base import AlertRecord, EventRecord, MissingDocument, SummaryRange, ToldRecord
+from app.domain.crossing_state import AlertKind
+from app.repositories.base import (
+    AlertRecord,
+    EventRecord,
+    MissingDocument,
+    OpenBlockage,
+    SummaryRange,
+    ToldRecord,
+)
 
 WRITE_TIMEOUT_S = 5
+
+logger = logging.getLogger(__name__)
 
 
 class FirestoreCrossingRepository:
@@ -23,6 +36,18 @@ class FirestoreCrossingRepository:
         # Python mode keeps datetimes as datetimes, so Firestore stores real Timestamps, not text.
         data = doc.model_dump(by_alias=True)
         await _set(self._client.collection("crossings").document(crossing_id), data)
+
+    async def load_state(self, crossing_id: str) -> CrossingDoc | None:
+        ref = self._client.collection("crossings").document(crossing_id)
+        snapshot = await ref.get(timeout=WRITE_TIMEOUT_S)  # pyright: ignore[reportUnknownMemberType]  (untyped transaction arg)
+        data = snapshot.to_dict()
+        if data is None:
+            return None
+        try:
+            return CrossingDoc.model_validate(data)
+        except ValidationError:
+            logger.exception("crossings/%s doesn't match the contract; not reloaded", crossing_id)
+            return None
 
     async def refresh_last_reading(self, crossing_id: str, at: datetime) -> None:
         ref = self._client.collection("crossings").document(crossing_id)
@@ -101,6 +126,20 @@ class FirestoreAlertRecords:
 
     async def delete_blockage(self, crossing_id: str) -> None:
         await self._client.collection("blockages").document(crossing_id).delete(timeout=WRITE_TIMEOUT_S)
+
+    async def open_blockages(self) -> list[OpenBlockage]:
+        found: list[OpenBlockage] = []
+        async for doc in self._client.collection("blockages").stream(timeout=WRITE_TIMEOUT_S):
+            data = doc.to_dict() or {}
+            since = data.get("since")
+            told: dict[str, frozenset[AlertKind]] = {}
+            told_data = data.get("told")
+            if isinstance(told_data, dict):
+                for token, kinds in cast(dict[str, object], told_data).items():
+                    if isinstance(kinds, list):
+                        told[token] = frozenset(AlertKind(kind) for kind in cast(list[str], kinds))
+            found.append(OpenBlockage(doc.id, since if isinstance(since, datetime) else None, told))
+        return found
 
 
 # Firestore takes at most 500 writes in one batch.

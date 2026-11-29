@@ -31,7 +31,7 @@ from app.contract import (
 )
 from app.domain.crossing_state import AlertKind
 from app.domain.stats import Blockage, blockage_summary
-from app.repositories.base import AlertRecord, EventRecord, MissingDocument
+from app.repositories.base import AlertRecord, EventRecord, MissingDocument, OpenBlockage
 from app.repositories.firestore import (
     FirestoreAlertRecords,
     FirestoreCrossingRepository,
@@ -323,3 +323,56 @@ async def test_marking_a_node_offline_and_reloading_last_seen() -> None:
     assert (await repo.last_seen_all())[node_id] == T
     with pytest.raises(MissingDocument):
         await repo.mark_offline(f"node-{uuid4().hex[:8]}")
+
+
+# The startup reload (S5)
+
+
+@pytest.mark.anyio
+async def test_open_blockages_read_back_what_was_saved() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    records = FirestoreAlertRecords(client)
+    crossing_id = f"9{uuid4().int % 10**5:05d}B"
+    told = {"token-a": frozenset({AlertKind.BLOCKED, AlertKind.STOPPED})}
+
+    await records.save_blockage(crossing_id, T, told)
+
+    found = {b.crossing_id: b for b in await records.open_blockages()}
+    assert found[crossing_id] == OpenBlockage(crossing_id, T, told)
+
+    await records.delete_blockage(crossing_id)
+
+    assert crossing_id not in {b.crossing_id for b in await records.open_blockages()}
+
+
+@pytest.mark.anyio
+async def test_an_open_blockage_nobody_was_told_about_reads_back_empty() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    records = FirestoreAlertRecords(client)
+    crossing_id = f"9{uuid4().int % 10**5:05d}E"
+
+    await records.save_blockage(crossing_id, T, {})
+
+    found = {b.crossing_id: b for b in await records.open_blockages()}
+    assert found[crossing_id] == OpenBlockage(crossing_id, T, {})
+
+
+@pytest.mark.anyio
+async def test_load_state_reads_the_crossing_back() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    repo = FirestoreCrossingRepository(client)
+    crossing_id = f"9{uuid4().int % 10**5:05d}L"
+
+    assert await repo.load_state(crossing_id) is None
+    await repo.save_state(crossing_id, blocked_doc())
+
+    assert await repo.load_state(crossing_id) == blocked_doc()
+
+
+@pytest.mark.anyio
+async def test_load_state_skips_a_document_that_breaks_the_contract() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    crossing_id = f"9{uuid4().int % 10**5:05d}X"
+    await _set(client.collection("crossings").document(crossing_id), {"state": "flying"})
+
+    assert await FirestoreCrossingRepository(client).load_state(crossing_id) is None

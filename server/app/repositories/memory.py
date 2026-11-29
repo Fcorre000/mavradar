@@ -11,6 +11,7 @@ from app.repositories.base import (
     AlertRecord,
     EventRecord,
     MissingDocument,
+    OpenBlockage,
     Repositories,
     SummaryRange,
     ToldRecord,
@@ -18,8 +19,25 @@ from app.repositories.base import (
 
 
 class MemoryAlertLog:
+    """The one AlertLog: it lives in memory, and FirestoreAlertRecords holds its copy."""
+
     def __init__(self) -> None:
+        self._since: dict[str, datetime | None] = {}
         self._told: dict[str, dict[str, frozenset[AlertKind]]] = {}
+
+    def open_blockage(self, crossing_id: str, since: datetime) -> None:
+        if crossing_id not in self._since or self._since[crossing_id] != since:
+            self._since[crossing_id] = since
+            self._told[crossing_id] = {}
+
+    def current(self, crossing_id: str) -> OpenBlockage | None:
+        if crossing_id not in self._since and not self._told.get(crossing_id):
+            return None
+        return OpenBlockage(crossing_id, self._since.get(crossing_id), self.who_was_told(crossing_id))
+
+    def restore(self, blockage: OpenBlockage) -> None:
+        self._since[blockage.crossing_id] = blockage.since
+        self._told[blockage.crossing_id] = dict(blockage.told)
 
     def who_was_told(self, crossing_id: str) -> ToldRecord:
         return dict(self._told.get(crossing_id, {}))
@@ -30,6 +48,7 @@ class MemoryAlertLog:
             told[token] = told.get(token, frozenset()) | {kind}
 
     def close_blockage(self, crossing_id: str) -> None:
+        self._since.pop(crossing_id, None)
         self._told.pop(crossing_id, None)
 
 
@@ -54,6 +73,10 @@ class MemoryCrossingRepository(_Flaky):
     async def save_state(self, crossing_id: str, doc: CrossingDoc) -> None:
         self._maybe_fail()
         self.docs[crossing_id] = doc
+
+    async def load_state(self, crossing_id: str) -> CrossingDoc | None:
+        self._maybe_fail()
+        return self.docs.get(crossing_id)
 
     async def refresh_last_reading(self, crossing_id: str, at: datetime) -> None:
         self._maybe_fail()
@@ -105,6 +128,12 @@ class MemoryAlertRecords(_Flaky):
     async def delete_blockage(self, crossing_id: str) -> None:
         self._maybe_fail()
         self.blockages.pop(crossing_id, None)
+
+    async def open_blockages(self) -> list[OpenBlockage]:
+        self._maybe_fail()
+        return [
+            OpenBlockage(crossing_id, since, told) for crossing_id, (since, told) in self.blockages.items()
+        ]
 
 
 class MemoryTokenRegistry(_Flaky):

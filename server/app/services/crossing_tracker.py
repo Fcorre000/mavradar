@@ -7,7 +7,7 @@ change happened.
 
 import logging
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import assert_never
 
 from app.contract import CrossingEventIn, ReportedState
@@ -102,6 +102,10 @@ class _Current:
     occurred_at: datetime  # of the last event applied
 
 
+# Older than any event, so the first one after a restart always applies.
+_RESTORED_AT = datetime.min.replace(tzinfo=UTC)
+
+
 class CrossingTracker:
     def __init__(self) -> None:
         self._crossings: dict[str, _Current] = {}
@@ -114,6 +118,12 @@ class CrossingTracker:
         """None until an event for this crossing arrives."""
         current = self._crossings.get(crossing_id)
         return current.reading if current else None
+
+    def restore(self, crossing_id: str, reading: CrossingReading) -> None:
+        """Puts back a crossing saved before a restart (S5). Nothing is known about the node's clock
+        then, so any later event or heartbeat may replace it."""
+        if crossing_id not in self._crossings:
+            self._crossings[crossing_id] = _Current(reading, _RESTORED_AT)
 
     def apply(self, event: CrossingEventIn, received_at: datetime) -> ApplyOutcome:
         """Apply a legal change. The node is trusted: its to_state becomes the state, even when its

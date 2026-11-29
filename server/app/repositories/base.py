@@ -17,9 +17,30 @@ from app.domain.crossing_state import AlertKind
 ToldRecord = Mapping[str, frozenset[AlertKind]]
 
 
+@dataclass(frozen=True)
+class OpenBlockage:
+    """A blockage that hasn't cleared: when it started, and who was told what about it."""
+
+    crossing_id: str
+    since: datetime | None  # None only for a record saved before S5 kept the start
+    told: ToldRecord
+
+
 class AlertLog(Protocol):
     """Who was told what about each crossing's current blockage (SD4). Kept in memory so the hot
     path reads nothing from Firestore; S3 also writes it there, so a restart can reload it."""
+
+    def open_blockage(self, crossing_id: str, since: datetime) -> None:
+        """A new blockage started (SD4 message 1). Replaces any record of an older one."""
+        ...
+
+    def current(self, crossing_id: str) -> OpenBlockage | None:
+        """The open blockage, or None when there is none."""
+        ...
+
+    def restore(self, blockage: OpenBlockage) -> None:
+        """Puts back a blockage reloaded from Firestore at startup."""
+        ...
 
     def who_was_told(self, crossing_id: str) -> ToldRecord: ...
 
@@ -48,6 +69,10 @@ class CrossingRepository(Protocol):
         """Sets only lastReadingAt and updatedAt, so a heartbeat can't overwrite a state an event
         request is writing at the same moment (SD5 messages 18 and 19). Raises MissingDocument if
         the crossing has no document yet."""
+        ...
+
+    async def load_state(self, crossing_id: str) -> CrossingDoc | None:
+        """The saved crossing document, for the startup reload. None if missing or unreadable."""
         ...
 
     async def add_blockage(self, crossing_id: str, blockage_id: UUID, doc: BlockageEventDoc) -> None:
@@ -104,6 +129,10 @@ class AlertRecordStore(Protocol):
         ...
 
     async def delete_blockage(self, crossing_id: str) -> None: ...
+
+    async def open_blockages(self) -> list[OpenBlockage]:
+        """Every blockages/{crossingId}, for the startup reload."""
+        ...
 
 
 class TokenRegistry(Protocol):

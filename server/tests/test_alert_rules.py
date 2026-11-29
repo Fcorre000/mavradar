@@ -191,6 +191,9 @@ def test_commute_window_past_midnight_belongs_to_its_start_day(local: str, allow
     [
         (K.STOPPED, set[AlertKind](), False),
         (K.STOPPED, {K.BLOCKED}, True),
+        (K.STOPPED, {K.BLOCKED, K.STOPPED}, False),  # once per blockage
+        (K.BLOCKED, set[AlertKind](), True),
+        (K.BLOCKED, {K.BLOCKED}, False),
         (K.CLEARED, set[AlertKind](), False),
         (K.CLEARED, {K.BLOCKED}, True),
         (K.CLEARED, {K.STOPPED}, True),
