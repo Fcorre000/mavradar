@@ -7,7 +7,7 @@ import { initialAlertMemory, shouldDeliver, stepAlerts, type AlertType } from '@
 import { LAUNCH_CROSSING, crossingById, DETOUR } from '@/domain/crossings';
 import { effectiveState } from '@/domain/freshness';
 import type { Connection, ReportedState, SourceSnapshot } from '@/domain/types';
-import { deliverAlert, onAlertTapped } from '@/lib/alert-delivery';
+import { deliverAlert, onAlertTapped, openLastTapped } from '@/lib/alert-delivery';
 import { getAlertPermission, registerDevice, requestAlertPermission } from '@/lib/push';
 import { loadStyleFonts } from '@/lib/style-fonts';
 import { withThemeTransition } from '@/lib/theme-transition';
@@ -15,6 +15,7 @@ import { withThemeTransition } from '@/lib/theme-transition';
 import { loadPrefs, localDay, savePrefs, type Prefs } from './prefs';
 import { getState, setState, setUi, type AppState } from './store';
 import type {DevicePreferences} from '@/lib/device-doc';
+import {canFollowCrossing, FOLLOW_LIMIT_MESSAGE} from '@/domain/follow-limit';
 import { auth } from '@/lib/firebase';
 
 let started = false;
@@ -57,8 +58,23 @@ export function startApp(onOpenCrossing: (crossingId: string) => void) {
     source.subscribe(onSnapshot);
   }
   onAlertTapped((crossingId) => {
-    setUi({ statusCrossingId: crossingId });
-    onOpenCrossing(crossingId);
+    openCrossingFromNotification(crossingId, onOpenCrossing);
+  });
+}
+
+function openCrossingFromNotification(
+  crossingId: string,
+  navigate: (crossingId: string) => void,
+) {
+  setUi({ statusCrossingId: crossingId });
+  navigate(crossingId);
+}
+
+export async function handleColdStartNotification(
+  onOpenCrossing: (crossingId: string) => void,
+) {
+  await openLastTapped((crossingId) => {
+    openCrossingFromNotification(crossingId, onOpenCrossing);
   });
 }
 
@@ -151,7 +167,12 @@ export function isFollowing(s: AppState, id: string) {
 
 function addFollow(id: string) {
   const following = getState().prefs.following;
+  if (!canFollowCrossing(following, id)) {
+    showSnack(FOLLOW_LIMIT_MESSAGE);
+    return false;
+  }
   if (!following.includes(id)) setPrefs({ following: [...following, id] });
+  return true;
 }
 
 function removeFollow(id: string) {
@@ -171,6 +192,11 @@ export function toggleFollow(id: string) {
     showSnack(`Unfollowed ${name}.`, () => addFollow(id));
     return;
   }
+  if (!canFollowCrossing(s.prefs.following, id)) {
+    showSnack(FOLLOW_LIMIT_MESSAGE);
+    return;
+  }
+
   if (s.permission === 'undetermined') {
     setUi({ priming: { crossingId: id, reason: 'follow' } });
     return;
@@ -204,7 +230,13 @@ export async function confirmPriming() {
   const permission = await requestAlertPermission();
   setState({ permission });
   const name = crossingById(request.crossingId).name;
-  if (request.reason === 'follow') addFollow(request.crossingId);
+  if (request.reason === 'follow'){
+    if (!canFollowCrossing(getState().prefs.following, request.crossingId)) {
+      showSnack(FOLLOW_LIMIT_MESSAGE);
+      return;
+    }
+    addFollow(request.crossingId);
+  }
   if (request.reason === 'alert' && request.alertType && permission === 'granted') {
     setPrefs({ alertTypes: { ...getState().prefs.alertTypes, [request.alertType]: true } });
   }

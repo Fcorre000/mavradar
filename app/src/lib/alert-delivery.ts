@@ -35,11 +35,49 @@ export async function deliverAlert(
   });
 }
 
-/** Tapping a notification should open Status for that crossing. */
-export function onAlertTapped(handler: (crossingId: string) => void): () => void {
-  const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-    const id = response.notification.request.content.data?.crossingId;
-    if (typeof id === 'string') handler(id);
-  });
+const processedResponses = new Set<string>();
+
+function handleNotificationResponse(
+  response: Notifications.NotificationResponse,
+  handler: (crossingId: string) => void,
+): boolean {
+  const id = response.notification.request.content.data?.crossingId;
+
+  if (typeof id !== 'string' || !id) return false;
+
+  const responseKey =
+    `${response.notification.request.identifier}:${response.actionIdentifier}`;
+
+  if (processedResponses.has(responseKey)) return false;
+
+  processedResponses.add(responseKey);
+  handler(id);
+
+  return true;
+}
+
+/** Handles notification taps while the app is running or in the background. */
+export function onAlertTapped(
+  handler: (crossingId: string) => void,
+): () => void {
+  const sub = Notifications.addNotificationResponseReceivedListener(
+    (response) => {
+      handleNotificationResponse(response, handler);
+    },
+  );
+
   return () => sub.remove();
+}
+
+/** Handles a notification that launched the app from a fully closed state. */
+export async function openLastTapped(
+  handler: (crossingId: string) => void,
+): Promise<void> {
+  const response =
+    await Notifications.getLastNotificationResponseAsync();
+
+  if (!response) return;
+
+  handleNotificationResponse(response, handler);
+  await Notifications.clearLastNotificationResponseAsync();
 }

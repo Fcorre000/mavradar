@@ -1,11 +1,13 @@
 
-import { startApp } from '../actions';
+import { startApp, toggleFollow } from '../actions';
 import { source } from '@/data';
 import { stepAlerts, shouldDeliver } from '@/domain/alerts';
 import { deliverAlert } from '@/lib/alert-delivery';
-import { getState } from '../store';
+import { getState, setState, setUi } from '../store';
 import type { SourceSnapshot } from '@/domain/types';
 import type { AppState } from '../store';
+import { FOLLOW_LIMIT_MESSAGE } from '@/domain/follow-limit';
+import { LAUNCH_CROSSING } from '@/domain/crossings';
 
 
 // Mock the data source and capture its subscriber.
@@ -38,12 +40,17 @@ jest.mock('@/domain/alerts', () => ({
   shouldDeliver: jest.fn(),
 }));
 
-jest.mock('@/domain/crossings', () => ({
-  crossingById: jest.fn(() => ({
-    id: 'crossing-1',
-    name: 'Test Crossing',
-  })),
-}));
+jest.mock('@/domain/crossings', () => {
+  const actual = jest.requireActual('@/domain/crossings');
+
+  return {
+    ...actual,
+    crossingById: jest.fn((id: string) => ({
+      id,
+      name: 'Test Crossing',
+    })),
+  };
+});
 
 jest.mock('@/domain/freshness', () => ({
   effectiveState: jest.fn(() => ({
@@ -58,7 +65,7 @@ jest.mock('@/lib/alert-delivery', () => ({
 
 jest.mock('@/lib/push', () => ({
   getAlertPermission: jest.fn(() => new Promise(() => {})),
-  registerDevice: jest.fn(),
+  registerDevice: jest.fn().mockResolvedValue(undefined),
   requestAlertPermission: jest.fn(),
 }));
 
@@ -148,4 +155,48 @@ describe('onSnapshot local notification rules', () => {
     expect(stepAlerts).toHaveBeenCalled();
     expect(deliverAlert).toHaveBeenCalledTimes(1);
   });
+
+  
+  it('rejects a 21st crossing and shows a clear snackbar', () => {
+    const following20 = Array.from(
+      { length: 20 },
+      (_, index) => `test-crossing-${index}`,
+    );
+
+    const state = {
+      ...getState(),
+      prefs: {
+        ...getState().prefs,
+        following: following20,
+      },
+      permission: 'granted',
+      ui: {
+        ...getState().ui,
+        snack: null,
+      },
+    } as AppState;
+
+    jest.mocked(getState).mockReturnValue(state);
+
+    expect(getState().prefs.following).toHaveLength(20);
+    expect(following20).not.toContain(LAUNCH_CROSSING.id);
+
+    toggleFollow(LAUNCH_CROSSING.id);
+
+    // The 21st crossing must not be added.
+    expect(getState().prefs.following).toEqual(following20);
+
+    // No follow-related state update should occur.
+    expect(jest.mocked(setState)).not.toHaveBeenCalled();
+
+    // The user should see the limit message.
+    expect(jest.mocked(setUi)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        snack: expect.objectContaining({
+          text: FOLLOW_LIMIT_MESSAGE,
+        }),
+      }),
+    );
+  });
+
 });

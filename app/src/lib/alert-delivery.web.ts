@@ -15,3 +15,5 @@ export async function deliverAlert(
 export function onAlertTapped(_handler: (crossingId: string) => void): () => void {
   return () => {};
 }
+
+export async function openLastTapped(_handler: (crossingId: string) => void) {}
