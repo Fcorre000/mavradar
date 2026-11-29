@@ -11,6 +11,7 @@ import type { AppState } from '../store';
 // Mock the data source and capture its subscriber.
 
 jest.mock('firebase/auth', () => ({
+  onAuthStateChanged: jest.fn(),
   signInAnonymously: jest.fn(),
 }));
 

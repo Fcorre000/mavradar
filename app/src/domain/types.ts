@@ -55,7 +55,10 @@ export interface SourceSnapshot {
   /** Last successful sync with MavRadar. Shown when the phone or server is offline. */
   lastSyncAt: number;
   readings: Record<string, CrossingReading>;
-  /** Finished blockages, oldest first. */
+  /**
+   * Finished blockages, oldest first. The demo has all of them; the live source only today's, enough
+   * for the timeline. The same array until a blockage is added, so screens can re-read on change.
+   */
   events: BlockageEvent[];
 }
 
@@ -67,7 +70,11 @@ export interface HistoryStats {
   count: number;
   /** Median length in whole minutes. Null with too little history. */
   typicalMin: number | null;
+  /** Median of stopped-train blockages only. Null with too little history. */
+  typicalStoppedMin: number | null;
   longest: { durationMin: number; stopped: boolean } | null;
   /** Average blockages in each hour of the day, midnight first. 24 values. */
   hours: number[];
+  /** Blockages per calendar day, oldest first, ending today. One value per day. */
+  perDay: number[];
 }

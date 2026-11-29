@@ -1,5 +1,4 @@
 import { router } from 'expo-router';
-import { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/button';
@@ -12,14 +11,16 @@ import { pillRadius } from '@/constants/styles';
 import { HistoryColors } from '@/constants/theme';
 import { DISCLAIMER, sensorLine, type StatusCopy } from '@/domain/copy';
 import type { Effective } from '@/domain/freshness';
-import { blockageStats } from '@/domain/stats';
 import { formatTime, startOfDay } from '@/domain/time';
 import type { BlockageEvent, Crossing, CrossingReading } from '@/domain/types';
+import { source } from '@/data';
+import { useSourceRead } from '@/hooks/use-source-read';
 import { useScheme, useStyle, useTheme } from '@/hooks/use-theme';
 import { DIRECTIONS_APP, openDirections, toggleFollow } from '@/state/actions';
 import { setUi } from '@/state/store';
 
 const DAY = 86_400_000;
+const NO_WEEK: number[] = Array(7).fill(0);
 
 /**
  * Crossing sheet contents, over the map and over the list. Everything renders at once; the sheet's
@@ -32,11 +33,12 @@ export function CrossingSheet({ crossing, reading, e, copy, following, events, n
   const scheme = useScheme();
   const keyPressed = useKeyPressed();
   const today = startOfDay(now);
-  // Same numbers as History and the Status card: one stats function over the blockage log.
-  const month = useMemo(() => blockageStats(events, crossing.id, today + DAY - 1, 30), [events, crossing.id, today]);
-  const week = useMemo(() => blockageStats(events, crossing.id, today + DAY - 1, 7).perDay, [events, crossing.id, today]);
-  const last = month.events[0];
-  const typical = month.typicalMin === null ? 'Not enough data yet' : `${month.typicalMin} min`;
+  // Same numbers as History and the Status card, from the source. Read again when a blockage
+  // finishes (`events` is a new array only then) or the day turns over.
+  const month = useSourceRead(() => source.getHistory(crossing.id, 30), [crossing.id, events, today]);
+  const week = useSourceRead(() => source.getHistory(crossing.id, 7), [crossing.id, events, today])?.perDay ?? NO_WEEK;
+  const last = useSourceRead(() => source.getLastBlockage(crossing.id), [crossing.id, events]);
+  const typical = month === undefined ? '…' : month.typicalMin === null ? 'Not enough data yet' : `${month.typicalMin} min`;
   const max = Math.max(...week, 1);
   const days = week.map((_, i) => (i === 6 ? 'Today' : new Date(today - (6 - i) * DAY).toLocaleDateString('en-US', { weekday: 'short' })));
 
@@ -82,7 +84,7 @@ export function CrossingSheet({ crossing, reading, e, copy, following, events, n
         <RowGroup>
           <InfoRow label="Sensor" value={sensorLine(copy, e, reading)} />
           <InfoRow label="Crossing ID" value={`USDOT ${crossing.id}`} />
-          <InfoRow label="Last blockage" value={last ? `${formatTime(last.start)} · ${last.durationMin} min · ${last.stopped ? 'stopped' : 'moving'}` : 'None recorded yet'} />
+          <InfoRow label="Last blockage" value={last === undefined ? '…' : last ? `${formatTime(last.start)} · ${last.durationMin} min · ${last.stopped ? 'stopped' : 'moving'}` : 'None recorded yet'} />
           <InfoRow label="Typical blockage" value={typical} last />
         </RowGroup>
         <T v="disclaimer" color={theme.textSecondary}>

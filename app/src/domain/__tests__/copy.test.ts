@@ -2,7 +2,7 @@
 import { sensorLine, shareText, statusCopy, typicalCopy } from '../copy';
 import { LAUNCH_CROSSING } from '../crossings';
 import type { Effective } from '../freshness';
-import { TYPICAL_MIN_SAMPLES } from '../stats';
+import { blockageStats, TYPICAL_MIN_SAMPLES } from '../stats';
 import { formatDuration } from '../time';
 import type { BlockageEvent } from '../types';
 
@@ -68,41 +68,46 @@ const moving = [3, 4, 5, 5, 6, 8].map((d) => ev(d)); // median 5
 const stoppedRuns = [12, 20, 25, 30, 40].map((d) => ev(d, true)); // median 25
 
 describe('typicalCopy', () => {
+  const month = (events: BlockageEvent[]) => blockageStats(events, LAUNCH_CROSSING.id, NOW, 30);
   const blocked = (m: number): Effective => ({ ...base, state: 'blocked', since: NOW - m * MIN });
 
   it('shows the typical time while the blockage is within it', () => {
-    expect(typicalCopy(blocked(3), moving, LAUNCH_CROSSING.id, NOW)).toMatchObject({ lead: 'Usually about 5 min', rest: 'here' });
-    expect(typicalCopy(blocked(5), moving, LAUNCH_CROSSING.id, NOW)?.lead).toBe('Usually about 5 min');
+    expect(typicalCopy(blocked(3), month(moving), NOW)).toMatchObject({ lead: 'Usually about 5 min', rest: 'here' });
+    expect(typicalCopy(blocked(5), month(moving), NOW)?.lead).toBe('Usually about 5 min');
   });
 
   it('says "longer than usual" once past it, never counting down', () => {
-    expect(typicalCopy(blocked(7), moving, LAUNCH_CROSSING.id, NOW)).toMatchObject({ lead: 'Longer than usual.', rest: 'Typical: 5 min' });
+    expect(typicalCopy(blocked(7), month(moving), NOW)).toMatchObject({ lead: 'Longer than usual.', rest: 'Typical: 5 min' });
   });
 
   it('compares stopped trains with stopped trains only', () => {
     const e: Effective = { ...base, state: 'stopped', since: NOW - 12 * MIN };
-    expect(typicalCopy(e, [...moving, ...stoppedRuns], LAUNCH_CROSSING.id, NOW)).toMatchObject({ lead: 'Stopped trains here:', rest: 'about 25 min' });
-    expect(typicalCopy(e, moving, LAUNCH_CROSSING.id, NOW)).toBeNull();
+    expect(typicalCopy(e, month([...moving, ...stoppedRuns]), NOW)).toMatchObject({ lead: 'Stopped trains here:', rest: 'about 25 min' });
+    expect(typicalCopy(e, month(moving), NOW)).toBeNull();
   });
 
   it('uses every blockage for Blocked, the same typical time History shows', () => {
     // 11 blockages: six moving (median 5) and five stopped (12 to 40) give an overall median of 8.
-    expect(typicalCopy(blocked(3), [...moving, ...stoppedRuns], LAUNCH_CROSSING.id, NOW)).toMatchObject({ lead: 'Usually about 8 min' });
+    expect(typicalCopy(blocked(3), month([...moving, ...stoppedRuns]), NOW)).toMatchObject({ lead: 'Usually about 8 min' });
+  });
+
+  it('stays hidden until the stats have loaded', () => {
+    expect(typicalCopy(blocked(3), undefined, NOW)).toBeNull();
   });
 
   it('stays hidden with too little history', () => {
-    expect(typicalCopy(blocked(3), moving.slice(0, TYPICAL_MIN_SAMPLES - 1), LAUNCH_CROSSING.id, NOW)).toBeNull();
+    expect(typicalCopy(blocked(3), month(moving.slice(0, TYPICAL_MIN_SAMPLES - 1)), NOW)).toBeNull();
   });
 
   it('ignores other crossings and blockages older than 30 days', () => {
     const old = [3, 4, 5, 5, 6].map((d) => ev(d, false, 31 * 86_400_000));
     const elsewhere = [3, 4, 5, 5, 6].map((d) => ev(d, false, 3_600_000, '000000X'));
-    expect(typicalCopy(blocked(3), [...old, ...elsewhere], LAUNCH_CROSSING.id, NOW)).toBeNull();
+    expect(typicalCopy(blocked(3), month([...old, ...elsewhere]), NOW)).toBeNull();
   });
 
   it('only appears for Blocked and Stopped', () => {
     for (const state of ['clear', 'approaching', 'unknown'] as const) {
-      expect(typicalCopy({ ...base, state }, moving, LAUNCH_CROSSING.id, NOW)).toBeNull();
+      expect(typicalCopy({ ...base, state }, month(moving), NOW)).toBeNull();
     }
   });
 });

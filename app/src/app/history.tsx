@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Pattern, Rect } from 'react-native-svg';
@@ -14,11 +14,13 @@ import { HistoryColors } from '@/constants/theme';
 import { source } from '@/data';
 import { crossingById } from '@/domain/crossings';
 import { formatTime, startOfDay } from '@/domain/time';
-import type { BlockageEvent, HistoryStats } from '@/domain/types';
+import type { BlockageEvent } from '@/domain/types';
+import { useSourceRead } from '@/hooks/use-source-read';
 import { useScheme, useStyle, useTheme } from '@/hooks/use-theme';
 import { setUi, useApp, visibleCrossings } from '@/state/store';
 
 const DAY = 86_400_000;
+const NONE: BlockageEvent[] = [];
 const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`;
 
 export default function HistoryScreen() {
@@ -36,31 +38,12 @@ export default function HistoryScreen() {
   const range = useApp((s) => s.ui.historyRange);
   const forceEmpty = useApp((s) => s.demo.historyEmpty);
   const [picking, setPicking] = useState(false);
-  const [stats, setStats] = useState<HistoryStats | null>(null);
-  const [blockages, setBlockages] = useState<BlockageEvent[]>([]);
 
   const crossing = crossingById(crossingId);
-  // Two reads, so a slow one doesn't hold up the other. Each drops an answer that arrives after the
-  // crossing or range changed. allEvents and today aren't read here: they re-read when a blockage
-  // finishes or the day turns over.
-  useEffect(() => {
-    let current = true;
-    source.getHistory(crossing.id, range).then((s) => {
-      if (current) setStats(s);
-    });
-    return () => {
-      current = false;
-    };
-  }, [allEvents, crossing.id, today, range]);
-  useEffect(() => {
-    let current = true;
-    source.getBlockages(crossing.id, range).then((b) => {
-      if (current) setBlockages(b);
-    });
-    return () => {
-      current = false;
-    };
-  }, [allEvents, crossing.id, today, range]);
+  // Two reads, so a slow one doesn't hold up the other. allEvents and today aren't read: they
+  // re-read when a blockage finishes or the day turns over.
+  const stats = useSourceRead(() => source.getHistory(crossing.id, range), [allEvents, crossing.id, today, range]);
+  const blockages = useSourceRead(() => source.getBlockages(crossing.id, range), [allEvents, crossing.id, today, range]) ?? NONE;
   const hours = stats?.hours ?? [];
   const max = Math.max(...hours);
   const peak = hours.indexOf(max);
@@ -106,7 +89,7 @@ export default function HistoryScreen() {
           <T v="stateLine">No blockages recorded yet.</T>
           <T color={theme.textSecondary}>History starts from when this sensor went live on [launch date].</T>
         </View>
-      ) : stats === null ? null : (
+      ) : stats === undefined ? null : (
         <SectionList
           sections={sections}
           keyExtractor={(ev) => ev.id}

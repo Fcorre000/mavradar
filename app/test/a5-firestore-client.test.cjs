@@ -7,6 +7,7 @@ const path = require('node:path');
 const {
   initializeTestEnvironment,
 } = require('@firebase/rules-unit-testing');
+const { seedCrossing } = require('../scripts/seed-emulator.cjs');
 
 const {
   doc,
@@ -52,6 +53,9 @@ test('A5 reads seeded Firestore data as an authenticated client', async () => {
   });
 
   try {
+    // The same documents scripts/seed-emulator.cjs writes, so this test needs no earlier step.
+    await env.withSecurityRulesDisabled((ctx) => seedCrossing(ctx.firestore(), CROSSING_ID, 'blocked'));
+
     // Simulate an authenticated app user.
     const client = env.authenticatedContext('a5-test-user');
     const db = client.firestore();
