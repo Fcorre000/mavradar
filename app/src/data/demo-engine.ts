@@ -2,10 +2,12 @@ import { LAUNCH_CROSSING, DEMO_CROSSINGS } from '@/domain/crossings';
 import { minutesBetween, startOfDay } from '@/domain/time';
 import type { BlockageEvent, Connection, CrossingReading, HistoryStats, ReportedState, SourceSnapshot } from '@/domain/types';
 
-import type { CrossingSource } from './source';
 import { blockageStats } from '@/domain/stats';
 
+import type { CrossingSource } from './source';
+
 const MIN = 60_000;
+const DAY = 86_400_000;
 /** Seconds between sensor heartbeats in the demo. Real nodes set their own interval. */
 const HEARTBEAT_MS = 8_000;
 const TICK_MS = 250;
@@ -158,12 +160,19 @@ export class DemoEngine implements CrossingSource {
     };
   }
 
-  getHistory(
-    crossingId: string, 
-    end: number, 
-    range: 7 | 30): HistoryStats {
-      return blockageStats(this.events, crossingId, end, range);
-    }
+  async getHistory(crossingId: string, rangeDays: 7 | 30): Promise<HistoryStats> {
+    const { count, typicalMin, longest, hours } = this.stats(crossingId, rangeDays);
+    return { count, typicalMin, longest: longest && { durationMin: longest.durationMin, stopped: longest.stopped }, hours };
+  }
+
+  async getBlockages(crossingId: string, rangeDays: 7 | 30): Promise<BlockageEvent[]> {
+    return this.stats(crossingId, rangeDays).events;
+  }
+
+  /** The same window History always used: the days ending at midnight tonight, on the demo clock. */
+  private stats(crossingId: string, rangeDays: 7 | 30) {
+    return blockageStats(this.events, crossingId, startOfDay(this.now()) + DAY - 1, rangeDays);
+  }
 
   subscribe(listener: (s: SourceSnapshot) => void): () => void {
     this.listeners.add(listener);
