@@ -49,14 +49,20 @@ class CrossingReading:
 
 
 def next_reading(old: CrossingReading | None, event: CrossingEventIn) -> CrossingReading:
-    """The crossing after this change. One blockage runs from its start until the train leaves,
-    however often the train stops and starts, so `since` carries through blocked and stopped and
-    stopped_at only describes the train as it is now."""
+    """The crossing after this change."""
+    return _next(old, event.from_state, event.to_state, event.occurred_at)
+
+
+def _next(
+    old: CrossingReading | None, from_state: ReportedState, to_state: ReportedState, at: datetime
+) -> CrossingReading:
+    """One blockage runs from its start until the train leaves, however often the train stops and
+    starts, so `since` carries through blocked and stopped and stopped_at only describes the train
+    as it is now. Also used by reconcile(), where the change may skip states the node never sent."""
     old = old or CrossingReading(S.SENSOR_OFFLINE)
-    at = event.occurred_at
     # An outage doesn't end a blockage, so coming back from offline continues it.
-    ongoing = old.since if event.from_state in (S.BLOCKED, S.STOPPED, S.SENSOR_OFFLINE) else None
-    match event.to_state:
+    ongoing = old.since if from_state in (S.BLOCKED, S.STOPPED, S.SENSOR_OFFLINE) else None
+    match to_state:
         case S.CLEAR:
             return CrossingReading(S.CLEAR, clear_since=at)
         case S.APPROACHING:
@@ -66,14 +72,28 @@ def next_reading(old: CrossingReading | None, event: CrossingEventIn) -> Crossin
             had_stop = old.had_stop if ongoing else False
             return replace(old, state=S.BLOCKED, since=ongoing or at, stopped_at=None, had_stop=had_stop)
         case S.STOPPED:
-            stopped_at = old.stopped_at if event.from_state is S.SENSOR_OFFLINE else None
+            stopped_at = old.stopped_at if from_state is S.SENSOR_OFFLINE else None
             return replace(
                 old, state=S.STOPPED, since=ongoing or at, stopped_at=stopped_at or at, had_stop=True
             )
         case S.SENSOR_OFFLINE:
             return replace(old, state=S.SENSOR_OFFLINE)  # keep every time; the node's return decides
         case _:
-            assert_never(event.to_state)
+            assert_never(to_state)
+
+
+@dataclass(frozen=True)
+class ReconcileOutcome:
+    """A heartbeat changed the crossing (SD5). Never calls for a train alert."""
+
+    before: ReportedState  # sensorOffline when the server knew nothing yet
+    after: ReportedState
+    ended_blockage: bool  # the train left, and no clear event told us
+
+    @property
+    def restored(self) -> bool:
+        """Back from offline (UC2 3a), rather than a lost event (3b)."""
+        return self.before is S.SENSOR_OFFLINE
 
 
 @dataclass(frozen=True)
@@ -126,6 +146,23 @@ class CrossingTracker:
             alert=alert_for(event.from_state, event.to_state),
             age=age,
             finished=_finished(old, event),
+        )
+
+    def reconcile(self, crossing_id: str, state: ReportedState, at: datetime) -> ReconcileOutcome | None:
+        """Adopt the state a heartbeat reports (UC2 3a and 3b), or None when nothing changes. `at` is
+        the heartbeat's sentAt: the node's clock, like an event's occurredAt, so an event the node
+        saw after this heartbeat was built is never overwritten by it."""
+        current = self._crossings.get(crossing_id)
+        if current is not None:
+            if at < current.occurred_at or state is current.reading.state:
+                return None
+        before = current.reading.state if current else S.SENSOR_OFFLINE
+        old = current.reading if current else None
+        self._crossings[crossing_id] = _Current(_next(old, before, state, at), at)
+        # A blockage stays open through an outage, so check for one rather than the state before.
+        was_open = old is not None and old.since is not None
+        return ReconcileOutcome(
+            before=before, after=state, ended_blockage=was_open and state in (S.CLEAR, S.APPROACHING)
         )
 
 

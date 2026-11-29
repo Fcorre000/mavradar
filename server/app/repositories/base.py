@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
-from app.contract import BlockageEventDoc, CrossingDoc, CrossingEventIn, HistorySummaryDoc
+from app.contract import BlockageEventDoc, CrossingDoc, CrossingEventIn, HistorySummaryDoc, NodeDoc
 from app.domain.crossing_state import AlertKind
 
 # push token -> the alert kinds that phone was sent during the current blockage
@@ -33,11 +33,21 @@ class AlertLog(Protocol):
 SummaryRange = Literal["7d", "30d"]
 
 
+class MissingDocument(Exception):
+    """An update found no document to change."""
+
+
 class CrossingRepository(Protocol):
     """crossings/{usdotId} and its events and summary, all of which the app reads (SD3)."""
 
     async def save_state(self, crossing_id: str, doc: CrossingDoc) -> None:
         """Replaces the whole document. Raises if the write fails."""
+        ...
+
+    async def refresh_last_reading(self, crossing_id: str, at: datetime) -> None:
+        """Sets only lastReadingAt and updatedAt, so a heartbeat can't overwrite a state an event
+        request is writing at the same moment (SD5 messages 18 and 19). Raises MissingDocument if
+        the crossing has no document yet."""
         ...
 
     async def add_blockage(self, crossing_id: str, blockage_id: UUID, doc: BlockageEventDoc) -> None:
@@ -105,6 +115,22 @@ class TokenRegistry(Protocol):
         ...
 
 
+class NodeRepository(Protocol):
+    """nodes/{nodeId}, server-only (UC12). Written every 5 minutes, not on every heartbeat (OQ7)."""
+
+    async def save_health(self, node_id: str, doc: NodeDoc) -> None:
+        """Replaces the whole document."""
+        ...
+
+    async def mark_offline(self, node_id: str) -> None:
+        """Sets status to offline (UC3 step 5). Raises MissingDocument for a node never saved."""
+        ...
+
+    async def last_seen_all(self) -> dict[str, datetime]:
+        """Every node's lastSeenAt, for the startup reload (SD6)."""
+        ...
+
+
 @dataclass
 class Repositories:
     """Built once by the lifespan. Tests swap in the in-memory ones."""
@@ -114,3 +140,4 @@ class Repositories:
     events: CrossingEventStore
     alert_records: AlertRecordStore
     tokens: TokenRegistry
+    nodes: NodeRepository

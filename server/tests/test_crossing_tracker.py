@@ -236,3 +236,90 @@ def test_no_blockage_no_record(caplog: pytest.LogCaptureFixture) -> None:
 
 def test_an_unknown_start_is_not_recorded() -> None:
     assert finish((S.BLOCKED, S.CLEAR, 3)) is None  # the server restarted mid-blockage
+
+
+# reconcile: a heartbeat's state (SD5)
+
+
+def test_reconcile_after_a_restart_sets_the_state() -> None:
+    tracker = CrossingTracker()
+
+    outcome = tracker.reconcile(CROSSING, S.BLOCKED, T0)
+
+    assert outcome is not None and outcome.restored
+    assert tracker.reading(CROSSING) == CrossingReading(S.BLOCKED, since=T0)
+
+
+def test_reconcile_after_a_restart_records_even_an_offline_node() -> None:
+    tracker = CrossingTracker()
+
+    assert tracker.reconcile(CROSSING, S.SENSOR_OFFLINE, T0) is not None
+    assert tracker.reading(CROSSING) == CrossingReading(S.SENSOR_OFFLINE)
+
+
+def test_reconcile_with_the_same_state_changes_nothing() -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)
+
+    assert tracker.reconcile(CROSSING, S.BLOCKED, T0 + timedelta(seconds=30)) is None
+
+
+def test_reconcile_ignores_a_heartbeat_built_before_the_last_event() -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)
+
+    assert tracker.reconcile(CROSSING, S.CLEAR, T0 - timedelta(seconds=1)) is None
+    assert tracker.state(CROSSING) is S.BLOCKED
+
+
+def test_reconcile_back_from_offline_continues_the_blockage() -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)
+    tracker.apply(event(S.BLOCKED, S.SENSOR_OFFLINE, T0 + timedelta(minutes=1)), received_at=T0)
+
+    outcome = tracker.reconcile(CROSSING, S.STOPPED, T0 + timedelta(minutes=4))
+
+    assert outcome is not None and outcome.restored and not outcome.ended_blockage
+    reading = tracker.reading(CROSSING)
+    assert reading is not None and reading.since == T0 and reading.had_stop
+
+
+def test_reconcile_mismatch_is_not_a_restore() -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.APPROACHING, S.CLEAR, T0), received_at=T0)
+
+    outcome = tracker.reconcile(CROSSING, S.BLOCKED, T0 + timedelta(seconds=30))
+
+    assert outcome is not None and not outcome.restored and not outcome.ended_blockage
+    assert outcome.before is S.CLEAR and outcome.after is S.BLOCKED
+
+
+@pytest.mark.parametrize("after", [S.CLEAR, S.APPROACHING])
+def test_reconcile_away_from_a_blockage_ends_it(after: ReportedState) -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)
+
+    outcome = tracker.reconcile(CROSSING, after, T0 + timedelta(minutes=3))
+
+    assert outcome is not None and outcome.ended_blockage
+
+
+def test_reconcile_from_offline_mid_blockage_to_clear_ends_it() -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)
+    tracker.apply(event(S.BLOCKED, S.SENSOR_OFFLINE, T0 + timedelta(minutes=1)), received_at=T0)
+
+    outcome = tracker.reconcile(CROSSING, S.CLEAR, T0 + timedelta(minutes=4))
+
+    assert outcome is not None and outcome.restored and outcome.ended_blockage
+
+
+def test_reconcile_to_offline_keeps_the_blockage_open() -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)
+
+    outcome = tracker.reconcile(CROSSING, S.SENSOR_OFFLINE, T0 + timedelta(minutes=1))
+
+    assert outcome is not None and not outcome.ended_blockage
+    reading = tracker.reading(CROSSING)
+    assert reading is not None and reading.since == T0

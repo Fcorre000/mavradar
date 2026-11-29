@@ -5,11 +5,12 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
+from google.api_core.exceptions import NotFound
 from google.cloud.firestore import AsyncClient, AsyncDocumentReference
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from app.contract import BlockageEventDoc, CrossingDoc, HistorySummaryDoc
-from app.repositories.base import AlertRecord, EventRecord, SummaryRange, ToldRecord
+from app.contract import BlockageEventDoc, CrossingDoc, HistorySummaryDoc, NodeDoc, NodeOnline
+from app.repositories.base import AlertRecord, EventRecord, MissingDocument, SummaryRange, ToldRecord
 
 WRITE_TIMEOUT_S = 5
 
@@ -22,6 +23,10 @@ class FirestoreCrossingRepository:
         # Python mode keeps datetimes as datetimes, so Firestore stores real Timestamps, not text.
         data = doc.model_dump(by_alias=True)
         await _set(self._client.collection("crossings").document(crossing_id), data)
+
+    async def refresh_last_reading(self, crossing_id: str, at: datetime) -> None:
+        ref = self._client.collection("crossings").document(crossing_id)
+        await _update(ref, {"lastReadingAt": at, "updatedAt": datetime.now(UTC)})
 
     async def add_blockage(self, crossing_id: str, blockage_id: UUID, doc: BlockageEventDoc) -> None:
         events = self._client.collection("crossings", crossing_id, "events")
@@ -42,6 +47,14 @@ class FirestoreCrossingRepository:
 
 async def _set(ref: AsyncDocumentReference, data: dict[str, object]) -> None:
     await ref.set(data, timeout=WRITE_TIMEOUT_S)  # pyright: ignore[reportUnknownMemberType]  (set takes a bare dict)
+
+
+async def _update(ref: AsyncDocumentReference, data: dict[str, object]) -> None:
+    """Changes only these fields. Unlike set(merge=True), never creates a half-filled document."""
+    try:
+        await ref.update(data, timeout=WRITE_TIMEOUT_S)  # pyright: ignore[reportUnknownMemberType]  (update takes a bare dict)
+    except NotFound:
+        raise MissingDocument(ref.path) from None
 
 
 class FirestoreEventStore:
@@ -104,3 +117,27 @@ class FirestoreTokenRegistry:
             for token in tokens[start : start + BATCH_LIMIT]:
                 batch.delete(self._client.collection("devices").document(token))
             await batch.commit(timeout=WRITE_TIMEOUT_S)
+
+
+class FirestoreNodeRepository:
+    """nodes/{nodeId}. Server-only, like the event history."""
+
+    def __init__(self, client: AsyncClient) -> None:
+        self._client = client
+
+    async def save_health(self, node_id: str, doc: NodeDoc) -> None:
+        await _set(self._client.collection("nodes").document(node_id), doc.model_dump(by_alias=True))
+
+    async def mark_offline(self, node_id: str) -> None:
+        await _update(
+            self._client.collection("nodes").document(node_id), {"status": NodeOnline.OFFLINE.value}
+        )
+
+    async def last_seen_all(self) -> dict[str, datetime]:
+        nodes = self._client.collection("nodes").select(["lastSeenAt"])
+        seen: dict[str, datetime] = {}
+        async for doc in nodes.stream(timeout=WRITE_TIMEOUT_S):
+            at = (doc.to_dict() or {}).get("lastSeenAt")
+            if isinstance(at, datetime):
+                seen[doc.id] = at
+        return seen

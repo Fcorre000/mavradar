@@ -22,16 +22,21 @@ from app.contract import (
     CrossingDoc,
     CrossingEventIn,
     HistorySummaryDoc,
+    NodeDoc,
+    NodeHealthDoc,
+    NodeOnline,
+    NodeSide,
     ReportedState,
     SensorDoc,
 )
 from app.domain.crossing_state import AlertKind
 from app.domain.stats import Blockage, blockage_summary
-from app.repositories.base import AlertRecord, EventRecord
+from app.repositories.base import AlertRecord, EventRecord, MissingDocument
 from app.repositories.firestore import (
     FirestoreAlertRecords,
     FirestoreCrossingRepository,
     FirestoreEventStore,
+    FirestoreNodeRepository,
     FirestoreTokenRegistry,
     _set,  # pyright: ignore[reportPrivateUsage]  (test setup only)
 )
@@ -39,6 +44,7 @@ from app.repositories.firestore import (
 pytestmark = pytest.mark.emulator
 
 SCHEMA = Path(__file__).parents[2] / "contract/schemas/firestore/crossing.schema.json"
+NODE_SCHEMA = SCHEMA.with_name("node.schema.json")
 # Every field app/src/data/firestore-mapping.ts toReading() reads.
 APP_READS = {"state", "since", "stoppedAt", "detectedAt", "clearSince", "lastReadingAt", "sensor"}
 T = datetime(2026, 11, 4, 20, 14, 3, 250000, tzinfo=UTC)
@@ -241,3 +247,79 @@ async def test_dead_tokens_are_really_deleted() -> None:
     await FirestoreTokenRegistry(client).remove([token, f"never-registered-{uuid4()}"])
 
     assert await read(client, f"devices/{token}") is None
+
+
+# Heartbeats (S4)
+
+
+@pytest.mark.anyio
+async def test_refreshing_last_reading_touches_only_the_times() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    crossing_id = f"9{uuid4().int % 10**5:05d}R"
+    repo = FirestoreCrossingRepository(client)
+    await repo.save_state(crossing_id, blocked_doc())
+    later = T + timedelta(seconds=30)
+
+    await repo.refresh_last_reading(crossing_id, later)
+
+    data = await read(client, f"crossings/{crossing_id}")
+    assert data is not None
+    assert data["lastReadingAt"] == later
+    assert (
+        CrossingDoc.model_validate(data).model_copy(update={"last_reading_at": T, "updated_at": T})
+        == blocked_doc()
+    )
+
+
+@pytest.mark.anyio
+async def test_refreshing_a_missing_crossing_creates_nothing() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    crossing_id = f"9{uuid4().int % 10**5:05d}M"
+
+    with pytest.raises(MissingDocument):
+        await FirestoreCrossingRepository(client).refresh_last_reading(crossing_id, T)
+
+    assert await read(client, f"crossings/{crossing_id}") is None
+
+
+def a_node() -> NodeDoc:
+    return NodeDoc(
+        crossing_id="794980D",
+        side=NodeSide.AT_CROSSING,
+        last_seen_at=T,
+        status=NodeOnline.ONLINE,
+        health=NodeHealthDoc(battery_voltage=12.6, enclosure_temp_c=31.4, uptime_sec=86400, signal_dbm=None),
+        flags=["batteryLow"],
+        software_version="0.1.0",
+        map_version="794980D-1",
+    )
+
+
+@pytest.mark.anyio
+async def test_the_health_snapshot_matches_the_contract_and_reads_back() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    node_id = f"node-{uuid4().hex[:8]}"
+
+    await FirestoreNodeRepository(client).save_health(node_id, a_node())
+
+    data = await read(client, f"nodes/{node_id}")
+    assert data is not None
+    schema = cast(dict[str, dict[str, object]], json.loads(NODE_SCHEMA.read_text()))
+    assert set(data) == set(schema["properties"])
+    assert NodeDoc.model_validate(data) == a_node()
+
+
+@pytest.mark.anyio
+async def test_marking_a_node_offline_and_reloading_last_seen() -> None:
+    client = AsyncClient(project="mavradar-4a74a")
+    repo = FirestoreNodeRepository(client)
+    node_id = f"node-{uuid4().hex[:8]}"
+    await repo.save_health(node_id, a_node())
+
+    await repo.mark_offline(node_id)
+
+    data = await read(client, f"nodes/{node_id}")
+    assert data is not None and data["status"] == "offline"
+    assert (await repo.last_seen_all())[node_id] == T
+    with pytest.raises(MissingDocument):
+        await repo.mark_offline(f"node-{uuid4().hex[:8]}")

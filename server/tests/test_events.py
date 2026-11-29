@@ -30,6 +30,7 @@ from app.repositories.memory import (
     MemoryAlertRecords,
     MemoryCrossingRepository,
     MemoryEventStore,
+    MemoryNodeRepository,
     MemoryTokenRegistry,
     memory_repositories,
 )
@@ -37,6 +38,7 @@ from app.services.alert_policy import AlertPolicy, Recipients
 from app.services.auth import hash_key
 from app.services.crossing_tracker import ApplyOutcome, CrossingTracker
 from app.services.event_log import EventLog, EventStatus, PendingRecords
+from app.services.node_monitor import NodeMonitor
 from app.services.notifications import Channel, NotificationService, SendResult
 from app.services.subscriptions import SubscriptionMap
 from tests.helpers import FakeFcmClient, device
@@ -68,6 +70,7 @@ class RecordingController(IngestController):
             notifications(),
             alert_mode=alert_mode,
             node_ids=["node-a"],
+            monitor=cast(NodeMonitor, app.state.node_monitor),
             save_retry_delays=(0, 0),
         )
         self.alerts = 0
@@ -447,6 +450,7 @@ def test_the_push_goes_out_before_anything_is_written() -> None:
             events=SpyEvents(calls),
             alert_records=SpyAlertRecords(calls),
             tokens=MemoryTokenRegistry(),
+            nodes=MemoryNodeRepository(),
         )
         app.dependency_overrides[get_repositories] = lambda: stores
         subscriptions().upsert("token-a", device("token-a").doc)

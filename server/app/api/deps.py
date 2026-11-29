@@ -14,6 +14,7 @@ from app.services.alert_policy import AlertPolicy
 from app.services.auth import Node, NodeAuthenticator
 from app.services.crossing_tracker import CrossingTracker
 from app.services.event_log import EventLog
+from app.services.node_monitor import NodeMonitor
 from app.services.notifications import NotificationService
 from app.services.subscriptions import SubscriptionMap
 
@@ -46,6 +47,10 @@ def get_subscriptions(request: Request) -> SubscriptionMap:
     return cast(SubscriptionMap, request.app.state.subscriptions)
 
 
+def get_node_monitor(request: Request) -> NodeMonitor:
+    return cast(NodeMonitor, request.app.state.node_monitor)
+
+
 def verify_node(
     settings: Annotated[Settings, Depends(get_settings)],
     x_node_key: Annotated[str | None, Header()] = None,
@@ -68,6 +73,7 @@ def get_ingest_controller(
     subscriptions: Annotated[SubscriptionMap, Depends(get_subscriptions)],
     repositories: Annotated[Repositories, Depends(get_repositories)],
     notifications: Annotated[NotificationService, Depends(get_notification_service)],
+    monitor: Annotated[NodeMonitor, Depends(get_node_monitor)],
 ) -> IngestController:
     # FastAPI runs verify_node once per request even though the route asks for it too.
     return IngestController(
@@ -79,4 +85,5 @@ def get_ingest_controller(
         notifications,
         alert_mode=settings.alert_mode(node.crossing_id),
         node_ids=settings.node_ids(node.crossing_id),
+        monitor=monitor,
     )

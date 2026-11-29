@@ -6,19 +6,21 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from google.cloud.firestore import AsyncClient
 
-from app.api import events, health
+from app.api import events, health, heartbeats
 from app.config import Settings
 from app.repositories.base import Repositories
 from app.repositories.firestore import (
     FirestoreAlertRecords,
     FirestoreCrossingRepository,
     FirestoreEventStore,
+    FirestoreNodeRepository,
     FirestoreTokenRegistry,
 )
 from app.repositories.memory import MemoryAlertLog
 from app.services.alert_policy import AlertPolicy
 from app.services.crossing_tracker import CrossingTracker
 from app.services.event_log import EventLog
+from app.services.node_monitor import NodeMonitor
 from app.services.notifications import FirebaseFcmClient, NotificationService
 from app.services.subscriptions import SubscriptionMap
 
@@ -37,9 +39,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         events=FirestoreEventStore(firestore),
         alert_records=FirestoreAlertRecords(firestore),
         tokens=FirestoreTokenRegistry(firestore),
+        nodes=FirestoreNodeRepository(firestore),
     )
     app.state.event_log = EventLog()
     app.state.crossing_tracker = CrossingTracker()
+    app.state.node_monitor = NodeMonitor(app.state.crossing_tracker, settings.health_limits)
     app.state.subscriptions = SubscriptionMap()
     app.state.alert_policy = AlertPolicy(app.state.subscriptions)
     fcm = FirebaseFcmClient(settings.firebase_project_id, dry_run=settings.fcm_dry_run)
@@ -50,3 +54,4 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 app = FastAPI(title="MavRadar", lifespan=lifespan)
 app.include_router(health.router)
 app.include_router(events.router)
+app.include_router(heartbeats.router)

@@ -1,4 +1,5 @@
-"""IngestController: runs the hot path for one event, in the order SD2 sets, then saves it (SD3)."""
+"""IngestController: runs the hot path for one event, in the order SD2 sets, then saves it (SD3).
+Also takes heartbeats (SD5), which record and save but never push."""
 
 import asyncio
 import logging
@@ -9,15 +10,17 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
-from app.contract import AlertMode, BlockageEventDoc, CrossingDoc, CrossingEventIn, ReportedState, SensorDoc
+from app.config import NodeConfig
+from app.contract import AlertMode, BlockageEventDoc, CrossingDoc, CrossingEventIn, HeartbeatIn, ReportedState
 from app.domain.crossing_state import is_legal
 from app.domain.stats import Blockage, blockage_summary, window_start
-from app.repositories.base import AlertRecord, EventRecord, Repositories
+from app.repositories.base import AlertRecord, EventRecord, MissingDocument, Repositories
 from app.services.alert_policy import AlertPolicy, Recipients
 from app.services.alert_rules import AlertContext
 from app.services.auth import Node
 from app.services.crossing_tracker import ApplyOutcome, CrossingTracker, FinishedBlockage
 from app.services.event_log import EventLog, EventStatus, PendingRecords
+from app.services.node_monitor import NodeMonitor, Unsaved
 from app.services.notifications import DeliveryReport, NotificationService, alert_push
 from app.services.subscriptions import SubscriptionMap
 
@@ -25,8 +28,6 @@ logger = logging.getLogger(__name__)
 
 # Quick retries for a failing save before the node gets a 503 (SD3). Seconds.
 SAVE_RETRY_DELAYS = (0.1, 0.3)
-# Until heartbeats report a name and battery (S4).
-DEFAULT_SENSOR = SensorDoc(name="Crossing node", battery_ok=True)
 
 
 class IngestController:
@@ -40,6 +41,8 @@ class IngestController:
         notifications: NotificationService,
         alert_mode: AlertMode,
         node_ids: Sequence[str],
+        *,
+        monitor: NodeMonitor,
         save_retry_delays: Sequence[float] = SAVE_RETRY_DELAYS,
     ) -> None:
         self._event_log = event_log
@@ -51,6 +54,8 @@ class IngestController:
         self._events = repositories.events
         self._alert_records = repositories.alert_records
         self._tokens = repositories.tokens
+        self._nodes = repositories.nodes
+        self._monitor = monitor
         self._notifications = notifications
         # Both are for the authenticated node's crossing.
         self._alert_mode = alert_mode
@@ -199,7 +204,10 @@ class IngestController:
         dead = records.dead_tokens
         if dead:
             writes.append(lambda: self._remove_tokens(dead))
+        await self._run(crossing_id, writes)
 
+    async def _run(self, crossing_id: str, writes: Sequence[Callable[[], Awaitable[None]]]) -> None:
+        """Runs the writes in order, with a few quick retries, then gives the node a 503."""
         for delay in (*self._save_retry_delays, None):
             try:
                 for write in writes:
@@ -207,10 +215,67 @@ class IngestController:
                 return
             except Exception:
                 if delay is None:
-                    logger.exception("saving %s's records failed; the node will resend", crossing_id)
+                    logger.exception("saving %s's records failed; giving up on this request", crossing_id)
                     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "not saved yet, retry") from None
                 logger.warning("saving %s's records failed; retrying", crossing_id)
                 await asyncio.sleep(delay)
+
+    async def post_heartbeat(self, heartbeat: HeartbeatIn, node: Node, config: NodeConfig) -> None:
+        """SD5. Returns once everything is saved (200), or raises 422 or 503. Sends nothing: no
+        path through here reaches the NotificationService, so a heartbeat can never alert."""
+        if heartbeat.node_id != node.node_id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "heartbeat is not from this node")
+        crossing_id = node.crossing_id
+        received_at = datetime.now(UTC)  # the server's clock decides freshness, not the node's
+        result = self._monitor.record(heartbeat, config, received_at)
+        if result.reconciled is not None and result.reconciled.ended_blockage:
+            # The train left without a clear event: no cleared alert (UC2 3b), and the next train
+            # starts fresh. Not added to History, since nobody knows when it really cleared.
+            self._alert_log.close_blockage(crossing_id)
+            logger.warning(
+                "blockage ended with no clear event; not added to History", extra={"crossing_id": crossing_id}
+            )
+        # The raw stream, for Cloud Logging (OQ7). Not written to Firestore.
+        logger.info(
+            "heartbeat",
+            extra={
+                "node_id": node.node_id,
+                "crossing_id": crossing_id,
+                "heartbeat": heartbeat.model_dump(mode="json", by_alias=True),
+            },
+        )
+
+        owed = self._monitor.take_unsaved(crossing_id)
+        snapshot = self._monitor.take_snapshot(node.node_id, received_at)
+        writes: list[Callable[[], Awaitable[None]]] = []
+        if Unsaved.CROSSING in owed:
+            writes.append(lambda: self._save_crossing(crossing_id))
+        else:
+            writes.append(lambda: self._refresh_crossing(crossing_id, received_at))
+        if Unsaved.BLOCKAGE in owed:
+            writes.append(lambda: self._sync_blockage(crossing_id))
+        if snapshot is not None:
+            writes.append(lambda: self._nodes.save_health(node.node_id, snapshot))
+        try:
+            await self._run(crossing_id, writes)
+        except HTTPException:
+            # The node won't resend this heartbeat, so the next one carries these writes.
+            self._monitor.return_unsaved(crossing_id, owed)
+            if snapshot is not None:
+                self._monitor.snapshot_failed(node.node_id)
+            raise
+
+    async def _save_crossing(self, crossing_id: str) -> None:
+        doc = self._crossing_doc(crossing_id)
+        if doc is not None:
+            await self._crossings.save_state(crossing_id, doc)
+
+    async def _refresh_crossing(self, crossing_id: str, at: datetime) -> None:
+        try:
+            await self._crossings.refresh_last_reading(crossing_id, at)
+        except MissingDocument:
+            # No document yet, or it was deleted: write the whole thing instead.
+            await self._save_crossing(crossing_id)
 
     def _crossing_doc(self, crossing_id: str) -> CrossingDoc | None:
         reading = self._tracker.reading(crossing_id)
@@ -224,7 +289,7 @@ class IngestController:
             detected_at=reading.detected_at,
             clear_since=reading.clear_since,
             last_reading_at=now,  # the server's clock, not the node's (backend guide, section 6)
-            sensor=DEFAULT_SENSOR,
+            sensor=self._monitor.sensor(crossing_id),
             node_ids=self._node_ids,
             alert_mode=self._alert_mode,
             updated_at=now,

@@ -2,12 +2,19 @@
 writes (`fail_next`), to exercise the 503 path."""
 
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
-from app.contract import BlockageEventDoc, CrossingDoc, HistorySummaryDoc
+from app.contract import BlockageEventDoc, CrossingDoc, HistorySummaryDoc, NodeDoc, NodeOnline
 from app.domain.crossing_state import AlertKind
-from app.repositories.base import AlertRecord, EventRecord, Repositories, SummaryRange, ToldRecord
+from app.repositories.base import (
+    AlertRecord,
+    EventRecord,
+    MissingDocument,
+    Repositories,
+    SummaryRange,
+    ToldRecord,
+)
 
 
 class MemoryAlertLog:
@@ -42,10 +49,21 @@ class MemoryCrossingRepository(_Flaky):
         self.docs: dict[str, CrossingDoc] = {}
         self.blockages: dict[str, dict[UUID, BlockageEventDoc]] = {}
         self.summaries: dict[tuple[str, SummaryRange], HistorySummaryDoc] = {}
+        self.refreshes = 0  # lastReadingAt-only updates
 
     async def save_state(self, crossing_id: str, doc: CrossingDoc) -> None:
         self._maybe_fail()
         self.docs[crossing_id] = doc
+
+    async def refresh_last_reading(self, crossing_id: str, at: datetime) -> None:
+        self._maybe_fail()
+        doc = self.docs.get(crossing_id)
+        if doc is None:
+            raise MissingDocument(crossing_id)
+        self.docs[crossing_id] = doc.model_copy(
+            update={"last_reading_at": at, "updated_at": datetime.now(UTC)}
+        )
+        self.refreshes += 1
 
     async def add_blockage(self, crossing_id: str, blockage_id: UUID, doc: BlockageEventDoc) -> None:
         self._maybe_fail()
@@ -99,6 +117,27 @@ class MemoryTokenRegistry(_Flaky):
         self.removed.extend(token for token in tokens if token not in self.removed)
 
 
+class MemoryNodeRepository(_Flaky):
+    def __init__(self) -> None:
+        super().__init__()
+        self.docs: dict[str, NodeDoc] = {}
+
+    async def save_health(self, node_id: str, doc: NodeDoc) -> None:
+        self._maybe_fail()
+        self.docs[node_id] = doc
+
+    async def mark_offline(self, node_id: str) -> None:
+        self._maybe_fail()
+        doc = self.docs.get(node_id)
+        if doc is None:
+            raise MissingDocument(node_id)
+        self.docs[node_id] = doc.model_copy(update={"status": NodeOnline.OFFLINE})
+
+    async def last_seen_all(self) -> dict[str, datetime]:
+        self._maybe_fail()
+        return {node_id: doc.last_seen_at for node_id, doc in self.docs.items()}
+
+
 def memory_repositories() -> Repositories:
     return Repositories(
         alert_log=MemoryAlertLog(),
@@ -106,4 +145,5 @@ def memory_repositories() -> Repositories:
         events=MemoryEventStore(),
         alert_records=MemoryAlertRecords(),
         tokens=MemoryTokenRegistry(),
+        nodes=MemoryNodeRepository(),
     )
