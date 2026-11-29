@@ -1,0 +1,28 @@
+name: app
+
+# Runs on every pull request, like edge CI, so it can be a required check on main without blocking
+# PRs that don't touch app/. No app/.env here: EXPO_PUBLIC_FIREBASE_* values are only read at runtime.
+on:
+  pull_request:
+
+jobs:
+  check:
+    name: app
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      # expo start generates this gitignored file; without it tsc can't type the global.css import.
+      # shortcut: typed routes (.expo/types) aren't generated here, so hrefs check as plain strings.
+      - run: echo '/// <reference types="expo/types" />' > expo-env.d.ts
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm test
