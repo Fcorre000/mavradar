@@ -1,20 +1,34 @@
 import { DemoEngine } from '@/data/demo-engine';
+import { LAUNCH_CROSSING } from '@/domain/crossings';
+import { blockageStats } from '@/domain/stats';
+import { startOfDay } from '@/domain/time';
 
-describe('DemoEngine getHistory', () => {
-  test('handles a crossing with no recorded blockages', () => {
+const DAY = 86_400_000;
+
+describe('DemoEngine history', () => {
+  test('a crossing with no recorded blockages', async () => {
     const engine = new DemoEngine();
 
-    const stats = engine.getHistory(
-      '794984F',
-      Date.now(),
-      7
-    );
+    const stats = await engine.getHistory('794984F', 7);
 
-    expect(stats.count).toBe(0);
-    expect(stats.events).toEqual([]);
-    expect(stats.typicalMin).toBeNull();
-    expect(stats.longest).toBeNull();
-    expect(stats.hours).toHaveLength(24);
-    expect(stats.hours.every((hour) => hour === 0)).toBe(true);
+    expect(stats).toEqual({ count: 0, typicalMin: null, longest: null, hours: Array(24).fill(0) });
+    expect(await engine.getBlockages('794984F', 7)).toEqual([]);
+  });
+
+  // Jira SCRUM-68: the demo looks exactly as before, when History computed these itself.
+  test.each([7, 30] as const)('the same numbers and list as before, %i days', async (rangeDays) => {
+    const engine = new DemoEngine();
+    const snapshot = engine.snapshot();
+    const before = blockageStats(snapshot.events, LAUNCH_CROSSING.id, startOfDay(snapshot.now) + DAY - 1, rangeDays);
+
+    const stats = await engine.getHistory(LAUNCH_CROSSING.id, rangeDays);
+    const blockages = await engine.getBlockages(LAUNCH_CROSSING.id, rangeDays);
+
+    expect(before.count).toBeGreaterThan(0);
+    expect(stats.count).toBe(before.count);
+    expect(stats.typicalMin).toBe(before.typicalMin);
+    expect(stats.longest).toEqual({ durationMin: before.longest?.durationMin, stopped: before.longest?.stopped });
+    expect(stats.hours).toEqual(before.hours);
+    expect(blockages).toEqual(before.events);
   });
 });

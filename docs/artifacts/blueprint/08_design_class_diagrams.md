@@ -530,14 +530,17 @@ classDiagram
         +kind demo or live
         +subscribe(listener) unsubscribe
         +getHistory(crossingId, rangeDays) Promise~HistoryStats~
+        +getBlockages(crossingId, rangeDays) Promise~BlockageEvent[]~
     }
     class DemoEngine {
         +subscribe(listener) unsubscribe
         +getHistory(crossingId, rangeDays) Promise~HistoryStats~
+        +getBlockages(crossingId, rangeDays) Promise~BlockageEvent[]~
     }
     class FirestoreSource {
         +subscribe(listener) unsubscribe
         +getHistory(crossingId, rangeDays) Promise~HistoryStats~
+        +getBlockages(crossingId, rangeDays) Promise~BlockageEvent[]~
     }
     CrossingSource <|.. DemoEngine
     CrossingSource <|.. FirestoreSource
@@ -582,15 +585,15 @@ classDiagram
 | Object          | File.                               | Status         | Change the blueprint calls for                                                                                                                       |
 | --------------- | --------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CrossingSource  | `data/source.ts`                                  | exists         | Add `getHistory(crossingId, rangeDays)` (OQ11).                                                                                                    |
-| DemoEngine      | `data/demo-engine.ts`                             | exists         | Implement `getHistory` from `demo-history.ts`.                                                                                                   |
-| FirestoreSource | `data/firestore-source.ts`                        | exists, unused | Read `getHistory` from `crossings/{id}/summary/{7d or 30d}`. Map the contract's `nodes` summary onto `sensorName` and `sensorBatteryOk`.   |
+| DemoEngine      | `data/demo-engine.ts`                             | exists         | Implement `getHistory` and `getBlockages` from `blockageStats`.                                                                                                   |
+| FirestoreSource | `data/firestore-source.ts`                        | exists, unused | Read `getHistory` from `crossings/{id}/summary/{7d or 30d}` and `getBlockages` from `crossings/{id}/events`. Map the contract's `nodes` summary onto `sensorName` and `sensorBatteryOk`.   |
 | Store           | `state/store.ts`                                  | exists         | None.                                                                                                                                                |
 | AppActions      | `state/actions.ts`                                | exists         | `onSnapshot`: run local alerts only when `source.kind === 'demo'` (OQ10). `syncDevice`: pass the alert preferences (OQ9).                      |
 | AlertRules      | `domain/alerts.ts`                                | exists         | Add `approaching` to `AlertKind` and `AlertType` (D1), off by default, for the demo and for the Settings switch.                               |
 | FreshnessRule   | `domain/freshness.ts`                             | exists         | None. Its 30 s and 90 s thresholds are now part of the contract (section 4).                                                                         |
 | PushRegistrar   | `lib/push.ts`                                     | exists         | `registerDevice(subscriptions, preferences)` writes the preference fields in section 4.                                                            |
 | AlertTapHandler | `lib/alert-delivery.ts`                           | exists         | Add `openLastTapped` using `getLastNotificationResponseAsync()` for cold starts (SD9 finding).                                                   |
-| History screen  | `app/history.tsx`                                 | exists         | Read from `source.getHistory()` instead of `DEMO_HISTORY`.                                                                                       |
+| History screen  | `app/history.tsx`                                 | exists         | Read `source.getHistory()` and `source.getBlockages()`.                                                                                       |
 | Settings        | `app/settings.tsx`                                | exists         | Say so when a follow is past the 20-crossing cap (UC4 7b). An "Approaching" alert switch, hidden while no crossing allows approaching pushes (OQ19). |
 | Firestore rules | `firestore.rules`                                 | exists         | Allow the preference fields on `devices/{token}` (OQ9) and reads of `crossings/{id}/summary/{range}` (OQ11).                                     |
 
@@ -604,18 +607,21 @@ export interface CrossingSource {
   subscribe(listener: (snapshot: SourceSnapshot) => void): () => void;
   /** 7- or 30-day blockage statistics (OQ11). One read of the summary document. */
   getHistory(crossingId: string, rangeDays: 7 | 30): Promise<HistoryStats>;
+  /** The finished blockages in the same window, newest first. A separate read. */
+  getBlockages(crossingId: string, rangeDays: 7 | 30): Promise<BlockageEvent[]>;
 }
 
-// domain/types.ts: the same shape as RangeStats in data/demo-history.ts today
+// domain/types.ts: the summary document's fields that History shows
 export interface HistoryStats {
   count: number;
-  typicalMin: number;
-  longestMin: number;
-  longestStopped: boolean;
+  typicalMin: number | null;
+  longest: { durationMin: number; stopped: boolean } | null;
   /** Average blockages in each hour of the day, midnight first. 24 values. */
   hours: number[];
 }
 ```
+
+**Changed in A4 (2026-11-28):** History's list of blockages has its own method, `getBlockages`, because the summary document (`history-summary` in `contract/`) holds only the numbers. A live source reads the two separately, so a slow or failed read of one doesn't hold up the other. `HistoryStats` follows the summary document: `typicalMin` is null with too little history, and `longest` is one object or null.
 
 ### Trace
 

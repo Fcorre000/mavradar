@@ -59,4 +59,15 @@ export interface SourceSnapshot {
   events: BlockageEvent[];
 }
 
-export type HistoryStats = import('./stats').BlockageStats;
+/**
+ * History's numbers: the fields of the server's summary document that History shows
+ * (contract/schemas/firestore/history-summary.schema.json), so a live source can fill them from it.
+ */
+export interface HistoryStats {
+  count: number;
+  /** Median length in whole minutes. Null with too little history. */
+  typicalMin: number | null;
+  longest: { durationMin: number; stopped: boolean } | null;
+  /** Average blockages in each hour of the day, midnight first. 24 values. */
+  hours: number[];
+}
