@@ -16,4 +16,8 @@ export function onAlertTapped(_handler: (crossingId: string) => void): () => voi
   return () => {};
 }
 
-export async function openLastTapped(_handler: (crossingId: string) => void) {}
+export async function openLastTapped(
+  _handler: (crossingId: string) => void,
+): Promise<void> {
+  // No-op on web.
+}
