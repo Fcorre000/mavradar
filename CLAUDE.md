@@ -12,7 +12,7 @@ Read `docs/MAVRADAR_HANDOFF.md` and then its amendments in order (`docs/MAVRADAR
 
 | Path | Contents |
 |---|---|
-| `app/` | Expo (React Native) mobile app, SDK 57, expo-router, TypeScript |
+| `app/` | Expo (React Native) mobile app, SDK 58, expo-router, TypeScript |
 | `edge/` | Python detection service for the field node (contract types and tests only; detector not started) |
 | `server/` | FastAPI ingest and fan-out on Cloud Run (contract models and tests only; API not started). Python, not Rust (decided 2026-10-13). Follow `docs/PYTHON_BACKEND_GUIDE.md` |
 | `contract/` | Shared contract: JSON Schemas for node messages and Firestore documents, examples, `timing.json`. Change it first; see `contract/README.md` |
@@ -35,7 +35,7 @@ npm run web      # expo start --web
 npm run lint     # expo lint
 npm test         # jest (domain rules: freshness, alerts, copy, clustering; contract test against contract/)
 npx expo start --go   # run in Expo Go on a phone (no push); the app runs on demo data
-npx expo-doctor  # should pass 21/21
+npx expo-doctor  # should pass 20/20
 eas build -p android --profile development   # dev client APK
 ```
 
@@ -60,7 +60,7 @@ node docs/artifacts/architecture/build-diagram.mjs   # re-render MavRadar_Archit
 
 The app has Jest tests for its domain rules and the shared contract; `edge/` and `server/` have contract tests. Builds go through EAS cloud builds, never local Xcode or Android Studio (the dev machine is an 8GB M1 and deliberately has neither Xcode nor the Android emulator). **Android is the first platform**; test push on a physical Android phone. Code stays cross-platform, and iOS builds wait on Apple Developer enrollment.
 
-Expo SDK 57 changed significantly. Check the versioned docs at https://docs.expo.dev/versions/v57.0.0/ before writing app code (see `app/AGENTS.md`). Node version is in `.nvmrc`.
+Expo SDK 58 changed significantly. Check the versioned docs at https://docs.expo.dev/versions/v58.0.0/ before writing app code (see `app/AGENTS.md`). Node version is in `.nvmrc`.
 
 ## App config
 

@@ -1,10 +1,10 @@
 # MavRadar app
 
-Expo (React Native) app, SDK 57, expo-router, TypeScript. This guide gets it running in **Expo Go** on a phone from a fresh machine, on Windows or Mac. Expo Go runs the app on demo data with no push notifications. Testing push needs the dev client build (see the end).
+Expo (React Native) app, SDK 58, expo-router, TypeScript. This guide gets it running in **Expo Go** on a phone from a fresh machine, on Windows or Mac. Expo Go runs the app on demo data with no push notifications. Testing push needs the dev client build (see the end).
 
 ## 1. Install the tools
 
-You need Git, **Node 22** (the version in `/.nvmrc`), and the Expo Go app on your phone (Play Store or App Store, it must support SDK 57).
+You need Git, **Node 22** (the version in `/.nvmrc`), and the Expo Go app on your phone (Play Store or App Store, it must support SDK 58).
 
 Use Node 22, not whatever is newest. Newer Node versions break the Jest tests (`SecurityError: Cannot initialize local storage without a --localstorage-file path`).
 
