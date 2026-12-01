@@ -1,5 +1,5 @@
 import { TabList, TabSlot, TabTrigger, Tabs, type TabTriggerSlotProps } from 'expo-router/ui';
-import type { ReactNode } from 'react';
+import type { ComponentRef, ReactNode, Ref } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
@@ -33,7 +33,10 @@ export default function AppTabs() {
   );
 }
 
-function TabButton({ children, isFocused, icon, ...props }: TabTriggerSlotProps & { icon: keyof typeof ICONS; children: ReactNode }) {
+// expo-router types the slot ref as RefAttributes<View>, which RN 0.88's strict types reject; it gets the Pressable.
+type SlotProps = Omit<TabTriggerSlotProps, 'ref'> & { ref?: Ref<ComponentRef<typeof Pressable>> };
+
+function TabButton({ children, isFocused, icon, ...props }: SlotProps & { icon: keyof typeof ICONS; children: ReactNode }) {
   const colors = useTheme();
   const appStyle = useStyle();
   const color = isFocused ? (appStyle.tabs.tint === 'primary' ? colors.primary : colors.text) : colors.textSecondary;
