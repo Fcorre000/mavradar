@@ -50,6 +50,10 @@ It uses a test node on a made-up crossing, `000000T`, so nothing fake reaches Co
 
 **Run it only while dry run is on, which is the default.** In dry run, FCM checks each message and delivers nothing. Your phone shows no notification, and the `train-alerts` channel is never touched.
 
+Before you start, check the phone:
+- **Open the Android dev build first,** so its device document has a current push token. FCM reports a stale token as dead (`dead: 1` in `alerts`), and the server then deletes that device document, as it should. A reinstall gives the app a new token. iOS can't do this test yet: it has no FCM token until Amendment 003, section 5.2 is settled.
+- **Check its alert types:** `blocked` must be on, and `cleared` too if you want to see the cleared push.
+
 **a) Add a test node, and turn alerts on for the test crossing only.**
 
 ```bash
