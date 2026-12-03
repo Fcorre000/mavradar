@@ -337,7 +337,7 @@ class IngestController:
 
     async def _mark_node_offline(self, node_id: str) -> None:
         try:
-            await self._nodes.mark_offline(node_id)
+            await self._nodes.mark_offline(node_id, self._monitor.last_seen(node_id))
         except MissingDocument:
             # Never heard from, so there is no document to flag. The crossing shows it anyway.
             logger.warning("no nodes/%s to mark offline", node_id)

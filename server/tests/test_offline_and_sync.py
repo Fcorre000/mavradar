@@ -283,6 +283,24 @@ def test_an_outage_noted_before_a_restart_isnt_noted_again(clock: Clock) -> None
         assert notes(s) == []
 
 
+def test_a_restart_before_the_note_is_due_still_sends_it(clock: Clock) -> None:
+    stores = memory_repositories()
+    nodes = cast(MemoryNodeRepository, stores.nodes)
+    with running(stores) as s:
+        heartbeat(s)
+        seen = cast(NodeMonitor, app.state.node_monitor).last_seen(NODE)
+        # The snapshot is written every 5 minutes, so its lastSeenAt can lag the last heartbeat.
+        # Here it lags far enough that, if kept, the restart would take the note as already sent.
+        nodes.docs[NODE] = nodes.docs[NODE].model_copy(update={"last_seen_at": clock.at(minutes=-11)})
+        check(s, clock, seconds=95)
+
+    assert nodes.docs[NODE].last_seen_at == seen  # marking it offline saved the last heartbeat
+    with running(stores) as s:  # the outage is only seconds old
+        check(s, clock, minutes=11)
+
+        assert len(notes(s)) == 1
+
+
 def test_saved_health_flags_survive_a_restart(clock: Clock) -> None:
     stores = with_node(saved_node(NodeOnline.ONLINE, clock.at(seconds=-10)))
     with running(stores) as s:

@@ -168,12 +168,14 @@ class MemoryNodeRepository(_Flaky):
         self._maybe_fail()
         self.docs[node_id] = doc
 
-    async def mark_offline(self, node_id: str) -> None:
+    async def mark_offline(self, node_id: str, last_seen: datetime | None) -> None:
         self._maybe_fail()
         doc = self.docs.get(node_id)
         if doc is None:
             raise MissingDocument(node_id)
-        self.docs[node_id] = doc.model_copy(update={"status": NodeOnline.OFFLINE})
+        self.docs[node_id] = doc.model_copy(
+            update={"status": NodeOnline.OFFLINE, "last_seen_at": last_seen or doc.last_seen_at}
+        )
 
     async def load_all(self) -> dict[str, NodeDoc]:
         self._maybe_fail()
