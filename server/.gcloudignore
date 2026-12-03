@@ -1,0 +1,12 @@
+# What `gcloud run deploy --source server` leaves out of the upload to Cloud Build. Without this
+# file gcloud would upload everything in server/, a local .env included. Keep it in step with
+# .dockerignore.
+.gcloudignore
+.venv
+.env
+.env.*
+**/__pycache__
+.pytest_cache
+.ruff_cache
+tests
+deploy
