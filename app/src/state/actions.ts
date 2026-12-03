@@ -230,13 +230,7 @@ export async function confirmPriming() {
   const permission = await requestAlertPermission();
   setState({ permission });
   const name = crossingById(request.crossingId).name;
-  if (request.reason === 'follow'){
-    if (!canFollowCrossing(getState().prefs.following, request.crossingId)) {
-      showSnack(FOLLOW_LIMIT_MESSAGE);
-      return;
-    }
-    addFollow(request.crossingId);
-  }
+  if (request.reason === 'follow' && !addFollow(request.crossingId)) return;
   if (request.reason === 'alert' && request.alertType && permission === 'granted') {
     setPrefs({ alertTypes: { ...getState().prefs.alertTypes, [request.alertType]: true } });
   }
