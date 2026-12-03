@@ -12,7 +12,7 @@ Do [cloudrun.md](cloudrun.md) first. The commands below use its shell variables.
 
 ```bash
 gcloud tasks queues create blockage-checks --location $REGION \
-  --max-attempts 5 --min-backoff 5s --max-backoff 60s --max-retry-duration 5m
+  --max-attempts 5 --min-backoff 5s --max-backoff 60s --max-retry-duration 300s
 ```
 
 A check that fails (the server answers 503 when a save fails) is retried within seconds, a few times. A check that never runs is made up by the next one: a phone due "blocked" at 1 minute still gets it from the 3-minute check. The name and location match the server's defaults (`MAVRADAR_TASKS_QUEUE`, `MAVRADAR_TASKS_LOCATION`).
