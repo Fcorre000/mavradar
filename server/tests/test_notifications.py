@@ -127,7 +127,7 @@ def test_whole_call_failure_counts_for_every_token(monkeypatch: pytest.MonkeyPat
         (None, R.DELIVERED),
         (messaging.UnregisteredError("app uninstalled"), R.DEAD),
         (messaging.SenderIdMismatchError("other project"), R.DEAD),
-        (exceptions.InvalidArgumentError("not a token"), R.DEAD),
+        (exceptions.InvalidArgumentError("not a token, or not a message"), R.REJECTED),
         (messaging.QuotaExceededError("slow down"), R.RETRY),
         (exceptions.UnavailableError("down"), R.RETRY),
         (exceptions.InternalError("oops"), R.RETRY),
@@ -174,6 +174,23 @@ async def test_dead_and_failed_tokens_are_reported_apart() -> None:
     report = await send(FakeFcmClient(answers={"a": [R.DEAD], "b": [R.FAILED]}), ["a", "b", "c"])
 
     assert (report.delivered, report.dead, report.failed) == (["c"], ["a"], ["b"])
+
+
+@pytest.mark.anyio
+async def test_a_token_rejected_among_good_ones_is_dead() -> None:
+    report = await send(FakeFcmClient(answers={"a": [R.REJECTED]}), ["a", "b"])
+
+    assert (report.delivered, report.dead, report.failed) == (["b"], ["a"], [])
+
+
+@pytest.mark.anyio
+async def test_a_message_rejected_for_every_token_deletes_none(caplog: pytest.LogCaptureFixture) -> None:
+    # FCM says "invalid argument" for a bad message too. Blaming every token would delete every
+    # follower's device document.
+    report = await send(FakeFcmClient(answers={"a": [R.REJECTED], "b": [R.REJECTED]}), ["a", "b"])
+
+    assert (report.delivered, report.dead, report.failed) == ([], [], ["a", "b"])
+    assert "rejected the cleared push for all 2 tokens" in caplog.text
 
 
 class Broken(FakeFcmClient):

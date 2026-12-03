@@ -60,6 +60,9 @@ def status_unknown_push(crossing_id: str, last_seen: datetime | None) -> Push:
 class SendResult(StrEnum):
     DELIVERED = "delivered"
     DEAD = "dead"  # the token will never work again; S3 deletes it
+    # "Invalid argument": FCM says this for a bad token and for a bad message alike, so the service
+    # decides which it was from the whole batch.
+    REJECTED = "rejected"
     RETRY = "retry"  # FCM busy or down; worth one more try
     FAILED = "failed"
 
@@ -106,7 +109,7 @@ def build_message(push: Push, tokens: Sequence[str]) -> messaging.MulticastMessa
     )
 
 
-_DEAD = (messaging.UnregisteredError, messaging.SenderIdMismatchError, exceptions.InvalidArgumentError)
+_DEAD = (messaging.UnregisteredError, messaging.SenderIdMismatchError)
 _RETRY = (
     messaging.QuotaExceededError,
     exceptions.UnavailableError,
@@ -120,6 +123,8 @@ def classify(error: BaseException | None) -> SendResult:
         return SendResult.DELIVERED
     if isinstance(error, _DEAD):
         return SendResult.DEAD
+    if isinstance(error, exceptions.InvalidArgumentError):
+        return SendResult.REJECTED
     if isinstance(error, _RETRY):
         return SendResult.RETRY
     return SendResult.FAILED
@@ -169,12 +174,24 @@ class NotificationService:
                 # One short retry while the alert is still useful, then give up on those tokens.
                 await asyncio.sleep(self._retry_delay_s)
                 results.update(zip(again, await self._attempt(push, again), strict=True))
+            # A message FCM turns down for every token is the likely fault, not the tokens. Deleting
+            # them all would unsubscribe every follower, so keep them and say so. A lone follower
+            # with a bad token is kept too; it just keeps failing.
+            message_rejected = all(result is SendResult.REJECTED for result in results.values())
+            if message_rejected:
+                logger.error(
+                    "FCM rejected the %s push for all %d tokens; none deleted",
+                    push.data.get("kind"),
+                    len(results),
+                )
             for token, result in results.items():
                 match result:
                     case SendResult.DELIVERED:
                         report.delivered.append(token)
                     case SendResult.DEAD:
                         report.dead.append(token)
+                    case SendResult.REJECTED:
+                        (report.failed if message_rejected else report.dead).append(token)
                     case SendResult.RETRY | SendResult.FAILED:
                         report.failed.append(token)
         if report.dead or report.failed:

@@ -147,7 +147,8 @@ FastAPI runs on an event loop, so blocking calls need care.
 
 - **Set timeouts on every outbound call.** Use the Firebase app's `httpTimeout` option, and timeouts on Firestore calls. A hung call must fail fast, not stall an alert. Start with a few seconds and adjust after measuring.
 - **FCM errors:**
-  - "unregistered" and "invalid argument" responses mean the token is dead. Collect those tokens and delete them after the writes.
+  - "unregistered" responses mean the token is dead. Collect those tokens and delete them after the writes.
+  - "invalid argument" means a bad token or a bad message; FCM doesn't say which. Delete those tokens only when some tokens in the same batch got through. If FCM rejects the message for every token, the message is the likely fault: delete nothing and log an error, or one bad message would unsubscribe every follower.
   - 429 and 5xx get a short, bounded retry with backoff.
   - Never retry forever.
 - **If a Firestore write fails, return 503.** The node resends, the EventLog recognizes the event ID, and the server finishes the writes without a second push (blueprint SD3).
