@@ -6,6 +6,7 @@ Tests swap any of them with app.dependency_overrides.
 import asyncio
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated, cast
 
 from fastapi import Depends, Header, HTTPException, Request, status
@@ -17,6 +18,7 @@ from app.services.alert_policy import AlertPolicy
 from app.services.auth import Node, NodeAuthenticator
 from app.services.blockage_checks import BlockageChecks
 from app.services.crossing_tracker import CrossingTracker
+from app.services.device_sync import DeviceSync
 from app.services.event_log import EventLog
 from app.services.node_monitor import NodeMonitor
 from app.services.notifications import NotificationService
@@ -57,6 +59,15 @@ def get_subscriptions(request: Request) -> SubscriptionMap:
 
 def get_node_monitor(request: Request) -> NodeMonitor:
     return cast(NodeMonitor, request.app.state.node_monitor)
+
+
+def get_device_sync(request: Request) -> DeviceSync:
+    return cast(DeviceSync, request.app.state.device_sync)
+
+
+def get_clock() -> Callable[[], datetime]:
+    """The time the offline check uses. Tests move it forward instead of waiting."""
+    return lambda: datetime.now(UTC)
 
 
 def get_task_queue(request: Request) -> TaskQueue:

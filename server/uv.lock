@@ -862,11 +862,13 @@ name = "mavradar-server"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "cachecontrol" },
     { name = "fastapi" },
     { name = "firebase-admin" },
     { name = "google-cloud-tasks" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "requests" },
     { name = "uvicorn" },
 ]
 
@@ -882,11 +884,13 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cachecontrol", specifier = ">=0.14.4" },
     { name = "fastapi", specifier = ">=0.162.0" },
     { name = "firebase-admin", specifier = ">=7.7.0" },
     { name = "google-cloud-tasks", specifier = ">=2.19" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.16.2" },
+    { name = "requests", specifier = ">=2.34.2" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
 

@@ -125,6 +125,21 @@ class CrossingTracker:
         if crossing_id not in self._crossings:
             self._crossings[crossing_id] = _Current(reading, _RESTORED_AT)
 
+    def mark_offline(self, crossing_id: str) -> bool:
+        """The node went silent (SD6 messages 4 and 5): sensorOffline, every time kept, so an open
+        blockage stays open and the node's return decides what happens. True if it changed."""
+        current = self._crossings.get(crossing_id)
+        if current is None:
+            self._crossings[crossing_id] = _Current(CrossingReading(S.SENSOR_OFFLINE), _RESTORED_AT)
+            return True
+        if current.reading.state is S.SENSOR_OFFLINE:
+            return False
+        # The node's clock is untouched: no event or heartbeat said this, the server did.
+        self._crossings[crossing_id] = replace(
+            current, reading=replace(current.reading, state=S.SENSOR_OFFLINE)
+        )
+        return True
+
     def apply(self, event: CrossingEventIn, received_at: datetime) -> ApplyOutcome:
         """Apply a legal change. The node is trusted: its to_state becomes the state, even when its
         from_state shows the server missed an event."""

@@ -66,8 +66,13 @@ class BlockageChecks:
         self._alert_log = alert_log
         self._notifications = notifications
         # Shared by every request (the lifespan makes it), so two checks that overlap, like a
-        # Cloud Tasks retry and the next check, can't both pick the same phone.
+        # Cloud Tasks retry and the next check, can't both pick the same phone. Stopped and cleared
+        # events take it too (IngestController), so they see who a check is telling right now.
         self._lock = lock
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        return self._lock
 
     async def schedule(self, crossing_id: str, since: datetime, received_at: datetime) -> None:
         """SD4 messages 2 to 4. Timed from the blockage's start, but never from the future: a node
@@ -110,8 +115,12 @@ class BlockageChecks:
                 return CheckOutcome(still_open=True, recipients=recipients)
             push = alert_push(AlertKind.BLOCKED, check.crossing_id, check.since, recipients.channel)
             report = await self._notifications.send(push, recipients.tokens)
-            # Only phones FCM accepted were told; a failed one can still get it from a later check.
-            self._alert_log.mark_told(check.crossing_id, report.delivered, AlertKind.BLOCKED)
+            # A heartbeat can end the blockage while the push is out (UC2 3b); then there's nothing
+            # left to remember it in, and marking would bring the closed record back.
+            current = self._alert_log.current(check.crossing_id)
+            if current is not None and current.since == check.since:
+                # Only phones FCM accepted were told; a failed one can still get it from a later check.
+                self._alert_log.mark_told(check.crossing_id, report.delivered, AlertKind.BLOCKED)
             return CheckOutcome(still_open=True, recipients=recipients, report=report)
 
 
