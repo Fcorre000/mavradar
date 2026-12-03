@@ -323,13 +323,16 @@ async def test_marking_a_node_offline_and_reloading_last_seen() -> None:
     node_id = f"node-{uuid4().hex[:8]}"
     await repo.save_health(node_id, a_node())
 
-    await repo.mark_offline(node_id)
+    last_heartbeat = T + timedelta(minutes=3)  # after the snapshot
+    await repo.mark_offline(node_id, last_heartbeat)
 
     data = await read(client, f"nodes/{node_id}")
     assert data is not None and data["status"] == "offline"
-    assert (await repo.load_all())[node_id].last_seen_at == T
+    assert (await repo.load_all())[node_id].last_seen_at == last_heartbeat
+    await repo.mark_offline(node_id, None)  # not heard from this run: lastSeenAt stays
+    assert (await repo.load_all())[node_id].last_seen_at == last_heartbeat
     with pytest.raises(MissingDocument):
-        await repo.mark_offline(f"node-{uuid4().hex[:8]}")
+        await repo.mark_offline(f"node-{uuid4().hex[:8]}", None)
 
 
 # The startup reload (S5)

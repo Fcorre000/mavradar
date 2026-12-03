@@ -161,8 +161,10 @@ class NodeRepository(Protocol):
         """Replaces the whole document."""
         ...
 
-    async def mark_offline(self, node_id: str) -> None:
-        """Sets status to offline (UC3 step 5). Raises MissingDocument for a node never saved."""
+    async def mark_offline(self, node_id: str, last_seen: datetime | None) -> None:
+        """Sets status to offline (UC3 step 5), and lastSeenAt to the last heartbeat when known: the
+        5-minute snapshot can lag it, and a restart reads it to tell whether the outage's note went
+        out. Raises MissingDocument for a node never saved."""
         ...
 
     async def load_all(self) -> dict[str, NodeDoc]:

@@ -5,6 +5,7 @@ the blocked alert (SD4), and the offline check's per-crossing work (SD6)."""
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import assert_never
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 # Quick retries for a failing save before the node gets a 503 (SD3). Seconds.
 SAVE_RETRY_DELAYS = (0.1, 0.3)
+# Changes whose alert depends on who was told blocked (ToldAlreadyRule).
+TOLD_ALERTS = (ReportedState.STOPPED, ReportedState.CLEAR)
 
 
 class IngestController:
@@ -99,44 +102,48 @@ class IngestController:
                     checks_since=pending.checks_since if pending else None,
                 )
             case EventStatus.NEW:
-                try:
-                    now = datetime.now(UTC)
-                    outcome = self._tracker.apply(event, received_at=now)
-                    recipients = self._recipients(event, outcome, now)
-                    report = await self._send(event, outcome, recipients)
-                except Exception:
-                    # Failed before the push (sending itself never raises), so nothing went out and
-                    # the node's retry (it gets a 500) must start fresh.
-                    self._event_log.forget(event.event_id)
-                    raise
+                # Stopped and cleared go to the phones told about this blockage, so they wait for a
+                # blockage check that is telling more of them right now (at most one push).
+                told_lock = self._checks.lock if event.to_state in TOLD_ALERTS else nullcontext()
+                async with told_lock:
+                    try:
+                        now = datetime.now(UTC)
+                        outcome = self._tracker.apply(event, received_at=now)
+                        recipients = self._recipients(event, outcome, now)
+                        report = await self._send(event, outcome, recipients)
+                    except Exception:
+                        # Failed before the push (sending itself never raises), so nothing went out
+                        # and the node's retry (it gets a 500) must start fresh.
+                        self._event_log.forget(event.event_id)
+                        raise
 
-                # Everything below is a record of what happened, so it comes after the push.
-                told_changed = False
-                if outcome.alert is not None and report is not None:
-                    # Only phones FCM accepted were told; dead and failed tokens weren't.
-                    self._alert_log.mark_told(event.crossing_id, report.delivered, outcome.alert)
-                    told_changed = bool(report.delivered)
-                dead = tuple(report.dead) if report else ()
-                if dead:
-                    # Stop sending to them now. Deleting devices/{token} comes with the saves; a
-                    # restart would reload them from Firestore until that has worked.
-                    self._subscriptions.drop(dead)
-                checks_since = self._open_blockage(event, outcome)
-                cleared = outcome.applied and event.to_state is ReportedState.CLEAR
-                if cleared:
-                    # The blockage is over. Only now, after the cleared recipients were picked
-                    # from it, forget who was told. An outage (sensorOffline) never ends one.
-                    self._alert_log.close_blockage(event.crossing_id)
-                records = PendingRecords(
-                    history=EventRecord(event, now, applied=outcome.applied),
-                    alert=self._alert_record(event, outcome, recipients, report, now),
-                    crossing_changed=outcome.applied,  # an out-of-order event goes to history only
-                    blockage_changed=told_changed or cleared or checks_since is not None,
-                    finished=outcome.finished,
-                    dead_tokens=dead,
-                    checks_since=checks_since,
-                )
-                self._event_log.mark_pushed(event.event_id, records)
+                    # Everything below is a record of what happened, so it comes after the push.
+                    told_changed = False
+                    if outcome.alert is not None and report is not None:
+                        # Only phones FCM accepted were told; dead and failed tokens weren't.
+                        self._alert_log.mark_told(event.crossing_id, report.delivered, outcome.alert)
+                        told_changed = bool(report.delivered)
+                    dead = tuple(report.dead) if report else ()
+                    if dead:
+                        # Stop sending to them now. Deleting devices/{token} comes with the saves; a
+                        # restart would reload them from Firestore until that has worked.
+                        self._subscriptions.drop(dead)
+                    checks_since = self._open_blockage(event, outcome)
+                    cleared = outcome.applied and event.to_state is ReportedState.CLEAR
+                    if cleared:
+                        # The blockage is over. Only now, after the cleared recipients were picked
+                        # from it, forget who was told. An outage (sensorOffline) never ends one.
+                        self._alert_log.close_blockage(event.crossing_id)
+                    records = PendingRecords(
+                        history=EventRecord(event, now, applied=outcome.applied),
+                        alert=self._alert_record(event, outcome, recipients, report, now),
+                        crossing_changed=outcome.applied,  # an out-of-order event goes to history only
+                        blockage_changed=told_changed or cleared or checks_since is not None,
+                        finished=outcome.finished,
+                        dead_tokens=dead,
+                        checks_since=checks_since,
+                    )
+                    self._event_log.mark_pushed(event.event_id, records)
             case _:
                 assert_never(seen)
 
@@ -330,7 +337,7 @@ class IngestController:
 
     async def _mark_node_offline(self, node_id: str) -> None:
         try:
-            await self._nodes.mark_offline(node_id)
+            await self._nodes.mark_offline(node_id, self._monitor.last_seen(node_id))
         except MissingDocument:
             # Never heard from, so there is no document to flag. The crossing shows it anyway.
             logger.warning("no nodes/%s to mark offline", node_id)

@@ -6,10 +6,12 @@ FakeTaskQueue records the tasks; the tests post them to the route themselves, as
 """
 
 import asyncio
-from collections.abc import Generator, Iterator, Mapping
+import threading
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import cast
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -39,12 +41,14 @@ from app.services import scheduler_auth
 from app.services.auth import hash_key
 from app.services.blockage_checks import CHECK_PATH, reload_open_blockages, task_name
 from app.services.crossing_tracker import CrossingReading, CrossingTracker
-from app.services.notifications import Channel, NotificationService, SendResult
+from app.services.event_log import EventLog, EventStatus
+from app.services.notifications import Channel, NotificationService, Push, SendResult
 from app.services.scheduler_auth import GoogleTokenVerifier
 from app.services.subscriptions import SubscriptionMap
 from app.services.task_queue import CloudTasksQueue, FakeTaskQueue, ScheduledTask
 from tests.helpers import FakeFcmClient, device
 from tests.test_events import CROSSING, GOOD, TEST_KEY, at
+from tests.test_heartbeats import heartbeat
 
 SERVICE_URL = "https://mavradar.example.run.app"
 SCHEDULER = "scheduler@mavradar-4a74a.iam.gserviceaccount.com"
@@ -389,6 +393,85 @@ def test_the_blockage_carries_on_when_the_node_comes_back(server: Server) -> Non
     server.fire(3)
 
     assert server.pushed() == [["default", "one", "three"]]
+
+
+# Requests that arrive while a check's push is out
+
+
+class HeldFcm(FakeFcmClient):
+    """Holds each "blocked" push until the test releases it, so other requests run meanwhile."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sending = threading.Event()
+        self.release = threading.Event()
+
+    def multicast(self, push: Push, tokens: Sequence[str]) -> list[SendResult]:
+        if push.data["kind"] == AlertKind.BLOCKED:
+            self.sending.set()
+            assert self.release.wait(5)
+        return super().multicast(push, tokens)
+
+
+@pytest.mark.parametrize(
+    ("to_state", "kind", "still_open"), [("clear", "cleared", False), ("stopped", "stopped", True)]
+)
+def test_an_event_during_a_checks_push_waits_for_it(
+    to_state: str, kind: str, still_open: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise the phones being told "blocked" right then never hear stopped or cleared, and the
+    check brings back the record a clear just deleted."""
+    fcm = HeldFcm()
+    codes: list[int] = []
+    with running(fcm=fcm) as server:
+        server.blocked(20)
+        arrived = threading.Event()
+        log = cast(EventLog, app.state.event_log)
+        check_and_mark = log.check_and_mark
+
+        def spy(event_id: UUID) -> EventStatus:
+            arrived.set()
+            return check_and_mark(event_id)
+
+        def post_event() -> None:
+            body = at(22, {"fromState": "blocked", "toState": to_state})
+            codes.append(server.client.post("/events", headers=GOOD, json=body).status_code)
+
+        monkeypatch.setattr(log, "check_and_mark", spy)
+        check = threading.Thread(target=lambda: codes.append(server.fire(1)))
+        check.start()
+        assert fcm.sending.wait(5)
+        event = threading.Thread(target=post_event)
+        event.start()
+        # From the event log to the lock the event never awaits, so the held push can't finish
+        # before the event is in line behind it.
+        assert arrived.wait(5)
+        fcm.release.set()
+        check.join(5)
+        event.join(5)
+
+    assert codes == [200, 200]
+    assert [(push.data["kind"], tokens) for push, tokens in fcm.calls] == [
+        ("blocked", ["default", "one"]),
+        (kind, ["default", "one"]),
+    ]
+    assert (CROSSING in records(server).blockages) is still_open
+
+
+def test_a_heartbeat_that_ends_the_blockage_during_a_checks_push_leaves_no_record() -> None:
+    fcm = HeldFcm()
+    with running(fcm=fcm) as server:
+        server.blocked(20)
+        check = threading.Thread(target=server.fire, args=(1,))
+        check.start()
+        assert fcm.sending.wait(5)
+        # The clear event was lost; the heartbeat says clear and closes the blockage (UC2 3b).
+        assert server.client.post("/heartbeats", headers=GOOD, json=heartbeat()).status_code == 200
+        fcm.release.set()
+        check.join(5)
+
+    assert server.stores.alert_log.current(CROSSING) is None
+    assert CROSSING not in records(server).blockages
 
 
 # A restart

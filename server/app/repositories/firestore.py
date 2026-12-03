@@ -191,10 +191,11 @@ class FirestoreNodeRepository:
     async def save_health(self, node_id: str, doc: NodeDoc) -> None:
         await _set(self._client.collection("nodes").document(node_id), doc.model_dump(by_alias=True))
 
-    async def mark_offline(self, node_id: str) -> None:
-        await _update(
-            self._client.collection("nodes").document(node_id), {"status": NodeOnline.OFFLINE.value}
-        )
+    async def mark_offline(self, node_id: str, last_seen: datetime | None) -> None:
+        data: dict[str, object] = {"status": NodeOnline.OFFLINE.value}
+        if last_seen is not None:
+            data["lastSeenAt"] = last_seen
+        await _update(self._client.collection("nodes").document(node_id), data)
 
     async def load_all(self) -> dict[str, NodeDoc]:
         found: dict[str, NodeDoc] = {}
