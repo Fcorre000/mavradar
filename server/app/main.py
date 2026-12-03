@@ -14,6 +14,7 @@ from google.cloud.firestore import AsyncClient
 from app.api import events, health, heartbeats, tasks
 from app.api.deps import get_repositories, get_settings, get_task_queue
 from app.config import Settings
+from app.log import configure_logging
 from app.repositories.base import Repositories
 from app.repositories.firestore import (
     FirestoreAlertRecords,
@@ -61,6 +62,8 @@ def _task_queue(settings: Settings) -> TaskQueue:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    # First, so the startup loads below are logged too.
+    configure_logging()
     # Every long-lived object is built here once and kept on app.state, never as a module
     # global, so tests can swap it (blueprint 07, Singleton card).
     settings: Settings = _overridden(app, get_settings, Settings)
