@@ -5,21 +5,40 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
-from app.contract import BlockageEventDoc, CrossingDoc, HistorySummaryDoc, NodeDoc, NodeOnline
+from app.contract import BlockageEventDoc, CrossingDoc, DeviceDoc, HistorySummaryDoc, NodeDoc, NodeOnline
 from app.domain.crossing_state import AlertKind
 from app.repositories.base import (
     AlertRecord,
     EventRecord,
     MissingDocument,
+    OpenBlockage,
     Repositories,
     SummaryRange,
     ToldRecord,
 )
+from app.services.subscriptions import Device
 
 
 class MemoryAlertLog:
+    """The one AlertLog: it lives in memory, and FirestoreAlertRecords holds its copy."""
+
     def __init__(self) -> None:
+        self._since: dict[str, datetime | None] = {}
         self._told: dict[str, dict[str, frozenset[AlertKind]]] = {}
+
+    def open_blockage(self, crossing_id: str, since: datetime) -> None:
+        if crossing_id not in self._since or self._since[crossing_id] != since:
+            self._since[crossing_id] = since
+            self._told[crossing_id] = {}
+
+    def current(self, crossing_id: str) -> OpenBlockage | None:
+        if crossing_id not in self._since and not self._told.get(crossing_id):
+            return None
+        return OpenBlockage(crossing_id, self._since.get(crossing_id), self.who_was_told(crossing_id))
+
+    def restore(self, blockage: OpenBlockage) -> None:
+        self._since[blockage.crossing_id] = blockage.since
+        self._told[blockage.crossing_id] = dict(blockage.told)
 
     def who_was_told(self, crossing_id: str) -> ToldRecord:
         return dict(self._told.get(crossing_id, {}))
@@ -30,6 +49,7 @@ class MemoryAlertLog:
             told[token] = told.get(token, frozenset()) | {kind}
 
     def close_blockage(self, crossing_id: str) -> None:
+        self._since.pop(crossing_id, None)
         self._told.pop(crossing_id, None)
 
 
@@ -54,6 +74,10 @@ class MemoryCrossingRepository(_Flaky):
     async def save_state(self, crossing_id: str, doc: CrossingDoc) -> None:
         self._maybe_fail()
         self.docs[crossing_id] = doc
+
+    async def load_state(self, crossing_id: str) -> CrossingDoc | None:
+        self._maybe_fail()
+        return self.docs.get(crossing_id)
 
     async def refresh_last_reading(self, crossing_id: str, at: datetime) -> None:
         self._maybe_fail()
@@ -106,15 +130,33 @@ class MemoryAlertRecords(_Flaky):
         self._maybe_fail()
         self.blockages.pop(crossing_id, None)
 
+    async def open_blockages(self) -> list[OpenBlockage]:
+        self._maybe_fail()
+        return [
+            OpenBlockage(crossing_id, since, told) for crossing_id, (since, told) in self.blockages.items()
+        ]
+
 
 class MemoryTokenRegistry(_Flaky):
     def __init__(self) -> None:
         super().__init__()
+        self.docs: dict[str, DeviceDoc] = {}  # what the app has written
         self.removed: list[str] = []
+
+    async def load_all(self) -> list[Device]:
+        self._maybe_fail()
+        return [Device(token, doc) for token, doc in self.docs.items()]
+
+    async def changed_since(self, since: datetime) -> list[Device]:
+        self._maybe_fail()
+        changed = [Device(token, doc) for token, doc in self.docs.items() if doc.updated_at >= since]
+        return sorted(changed, key=lambda device: device.doc.updated_at)
 
     async def remove(self, tokens: Sequence[str]) -> None:
         self._maybe_fail()
         self.removed.extend(token for token in tokens if token not in self.removed)
+        for token in tokens:
+            self.docs.pop(token, None)
 
 
 class MemoryNodeRepository(_Flaky):
@@ -126,16 +168,18 @@ class MemoryNodeRepository(_Flaky):
         self._maybe_fail()
         self.docs[node_id] = doc
 
-    async def mark_offline(self, node_id: str) -> None:
+    async def mark_offline(self, node_id: str, last_seen: datetime | None) -> None:
         self._maybe_fail()
         doc = self.docs.get(node_id)
         if doc is None:
             raise MissingDocument(node_id)
-        self.docs[node_id] = doc.model_copy(update={"status": NodeOnline.OFFLINE})
+        self.docs[node_id] = doc.model_copy(
+            update={"status": NodeOnline.OFFLINE, "last_seen_at": last_seen or doc.last_seen_at}
+        )
 
-    async def last_seen_all(self) -> dict[str, datetime]:
+    async def load_all(self) -> dict[str, NodeDoc]:
         self._maybe_fail()
-        return {node_id: doc.last_seen_at for node_id, doc in self.docs.items()}
+        return dict(self.docs)
 
 
 def memory_repositories() -> Repositories:

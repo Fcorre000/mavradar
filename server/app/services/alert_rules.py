@@ -1,7 +1,7 @@
 """The alert rules: one small class per condition, each saying whether one device may get one alert
 (07, Strategy card). AlertPolicy runs them in order; a device needs a yes from every rule.
 
-Minimum blockage time is not here: blocked alerts go out from the S5 checks (SD4).
+Blocked alerts go out only from the 1, 3 and 5 minute checks (SD4), which set `minimum`.
 """
 
 from dataclasses import dataclass
@@ -29,6 +29,7 @@ class AlertContext:
     age: timedelta  # how old the event is
     now: datetime  # when the phone would buzz; the time rules use this, not the event time
     told: ToldRecord
+    minimum: int | None = None  # minutes the blockage has lasted, set by a blockage check only
 
 
 class AlertRule(Protocol):
@@ -138,18 +139,41 @@ def _in_commute(window: CommuteWindowDoc, local: datetime) -> bool:
     return False
 
 
+# What a device without minBlockMin gets: the app's own default (prefs.ts).
+DEFAULT_MIN_BLOCK_MIN = 1
+
+
+class MinimumBlockageRule:
+    """Blocked goes to a device once the blockage has lasted its minimum blockage time (OQ9). At
+    most, not exactly: if the 1-minute check never ran, the 3-minute one still reaches a
+    1-minute device. ToldAlreadyRule keeps it to once."""
+
+    def allows(self, device: Device, ctx: AlertContext) -> bool:
+        match ctx.kind:
+            case AlertKind.BLOCKED:
+                wants = device.doc.min_block_min or DEFAULT_MIN_BLOCK_MIN
+                return ctx.minimum is not None and wants <= ctx.minimum
+            case AlertKind.APPROACHING | AlertKind.STOPPED | AlertKind.CLEARED:
+                return True
+            case _:
+                assert_never(ctx.kind)
+
+
 class ToldAlreadyRule:
-    """Stopped only goes to phones told blocked; cleared only to phones told blocked or stopped.
-    The memory is wiped when the train clears, so it covers the current blockage only."""
+    """Blocked goes once per blockage; stopped only to phones told blocked; cleared only to phones
+    told blocked or stopped. The memory is wiped when the train clears, so it covers the current
+    blockage only."""
 
     def allows(self, device: Device, ctx: AlertContext) -> bool:
         told = ctx.told.get(device.token, frozenset())
         match ctx.kind:
+            case AlertKind.BLOCKED:
+                return AlertKind.BLOCKED not in told
             case AlertKind.STOPPED:
-                return AlertKind.BLOCKED in told
+                return AlertKind.BLOCKED in told and AlertKind.STOPPED not in told
             case AlertKind.CLEARED:
                 return AlertKind.BLOCKED in told or AlertKind.STOPPED in told
-            case AlertKind.APPROACHING | AlertKind.BLOCKED:
+            case AlertKind.APPROACHING:
                 return True
             case _:
                 assert_never(ctx.kind)

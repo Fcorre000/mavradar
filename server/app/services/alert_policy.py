@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.contract import AlertMode
 from app.domain.crossing_state import AlertKind
 from app.services.alert_rules import (
     AlertContext,
@@ -12,6 +13,7 @@ from app.services.alert_rules import (
     CommuteWindowRule,
     LatenessRule,
     LogOnlyRule,
+    MinimumBlockageRule,
     QuietHoursRule,
     ToldAlreadyRule,
 )
@@ -26,6 +28,7 @@ HOT_PATH_RULES: tuple[AlertRule, ...] = (
     AlertTypeRule(),
     QuietHoursRule(),
     CommuteWindowRule(),
+    MinimumBlockageRule(),
     ToldAlreadyRule(),
 )
 
@@ -42,9 +45,9 @@ class AlertPolicy:
         self._rules = rules
 
     def recipients(self, ctx: AlertContext) -> Recipients:
-        if ctx.kind is AlertKind.BLOCKED:
+        if ctx.kind is AlertKind.BLOCKED and ctx.minimum is None:
             # Blocked waits for each device's minimum blockage time, so it goes out from the
-            # 1, 3 and 5 minute checks (SD4, S5), never from the event itself.
+            # 1, 3 and 5 minute checks (SD4), never from the event itself.
             return Recipients([], Channel.TRAIN_ALERTS)
         tokens = [
             device.token
@@ -52,3 +55,12 @@ class AlertPolicy:
             if all(rule.allows(device, ctx) for rule in self._rules)
         ]
         return Recipients(tokens, Channel.TRAIN_ALERTS)
+
+    def status_note_recipients(self, crossing_id: str, alert_mode: AlertMode) -> Recipients:
+        """Who hears "status unknown" (SD6): every follower, whatever their alert types, quiet
+        hours or commute windows, as the app's shouldDeliver has it. A logOnly crossing alerts
+        nobody about anything. Always service-status."""
+        if alert_mode is AlertMode.LOG_ONLY:
+            return Recipients([], Channel.SERVICE_STATUS)
+        followers = self._subscriptions.followers(crossing_id)
+        return Recipients([device.token for device in followers], Channel.SERVICE_STATUS)

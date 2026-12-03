@@ -51,9 +51,28 @@ class Settings(BaseSettings):
     # MAVRADAR_FCM_DRY_RUN. On unless someone turns it off on purpose: in dry run FCM checks every
     # message but nothing reaches a phone, so a forgotten setting can't send a real alert.
     fcm_dry_run: bool = True
+    # Cloud Tasks and Cloud Scheduler (D5, S5). MAVRADAR_SERVICE_URL is this service's Cloud Run URL:
+    # where tasks call back, and the audience their identity tokens must carry.
+    # MAVRADAR_SCHEDULER_SA_EMAIL is the service account that signs those calls. Without both,
+    # no task is scheduled and every /tasks call is refused.
+    service_url: str | None = None
+    scheduler_sa_email: str | None = None
+    tasks_location: str = "us-central1"
+    tasks_queue: str = "blockage-checks"
+
     # MAVRADAR_HEALTH_LIMITS, as JSON, to override any of the defaults.
     health_limits: HealthLimits = HealthLimits()
     firebase_project_id: str = "mavradar-4a74a"
+
+    @property
+    def tasks_configured(self) -> bool:
+        return bool(self.service_url and self.scheduler_sa_email)
+
+    @property
+    def tasks_queue_path(self) -> str:
+        return (
+            f"projects/{self.firebase_project_id}/locations/{self.tasks_location}/queues/{self.tasks_queue}"
+        )
 
     def alert_mode(self, crossing_id: str) -> AlertMode:
         return self.alert_modes.get(crossing_id, AlertMode.LOG_ONLY)

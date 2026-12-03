@@ -5,13 +5,17 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.deps import get_settings
+from app.api.deps import get_repositories, get_settings
 from app.config import Settings
 from app.main import app
+from app.repositories.memory import memory_repositories
 
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
+    # In-memory storage, so the startup reload never waits on a Firestore that isn't running.
+    stores = memory_repositories()
+    app.dependency_overrides[get_repositories] = lambda: stores
     # Entering the client runs the lifespan, like a real startup.
     with TestClient(app) as c:
         yield c
