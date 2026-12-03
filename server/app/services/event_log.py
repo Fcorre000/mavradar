@@ -8,6 +8,7 @@ can't rebuild them: the push and its delivery report happened in the first reque
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -32,6 +33,7 @@ class PendingRecords:
     blockage_changed: bool  # who-was-told changed, or the blockage ended
     finished: FinishedBlockage | None = None  # a blockage this event ended, for History
     dead_tokens: tuple[str, ...] = ()  # FCM said these will never work again; delete them
+    checks_since: datetime | None = None  # a blockage started at this time: schedule its checks (SD4)
 
 
 class EventLog:
