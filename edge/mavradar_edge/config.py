@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from mavradar_edge.detector.settings import DetectorSettings
+from mavradar_edge.radar.source import OPS243_RANGE_BIN_M
 from mavradar_edge.transport.transport import check_server_url
 
 PREFIX = "MAVRADAR_NODE_"
@@ -26,11 +27,11 @@ class NodeConfig:
     # On unless turned off on purpose: every event is marked log-only, so the server records it
     # and alerts nobody (06, edge detector). A forgotten setting can't send a real alert.
     log_only: bool = True
+    radar_port: str = "/dev/ttyACM0"  # the OPS243-C over USB
     replay_log: Path | None = None  # a recorded log to play instead of the radar
     replay_speed: float = 1.0  # 1 is real speed, 10 is ten times faster, 0 is no waiting
     # Size of one raw range band. The radar reports it with ?z; its FFT lines don't carry it.
-    # 1 m until the real OPS243-C is checked (E6).
-    range_bin_m: float = 1.0
+    range_bin_m: float = OPS243_RANGE_BIN_M
     detector: DetectorSettings = field(default_factory=DetectorSettings)
     # The uplink. The URL and key are unset for a run with no server (a replay on a laptop).
     server_url: str | None = None  # https, or http to localhost only
@@ -68,7 +69,7 @@ class NodeConfig:
             raise ConfigError(f"{PREFIX}REPLAY_SPEED can't be negative")
         range_bin = get("RANGE_BIN_M")
         try:
-            range_bin_m = float(range_bin) if range_bin is not None else 1.0
+            range_bin_m = float(range_bin) if range_bin is not None else OPS243_RANGE_BIN_M
         except ValueError:
             raise ConfigError(f"{PREFIX}RANGE_BIN_M must be a number, not {range_bin!r}") from None
         if range_bin_m <= 0:
@@ -99,6 +100,7 @@ class NodeConfig:
             node_id=required("ID"),
             crossing_id=required("CROSSING_ID"),
             log_only=log_only is None or log_only.lower() == "true",
+            radar_port=get("RADAR_PORT") or "/dev/ttyACM0",
             replay_log=Path(replay_log) if replay_log else None,
             replay_speed=speed,
             range_bin_m=range_bin_m,

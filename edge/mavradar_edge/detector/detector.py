@@ -1,8 +1,12 @@
 """Detector: radar readings in, CrossingEvents out (SD1 messages 3 to 6; blueprint 06).
 
-Feed it every reading with on_reading(), and call tick() now and then (the run loop does, E3) so
-a radar that goes silent is noticed. A change in what the crossing is, as the server sees it,
-produces exactly one CrossingEvent, per 06's "Which changes produce a CrossingEvent".
+Feed it every reading with on_reading(). When the radar is lost or goes silent, the live source
+raises RadarLost and the run loop calls radar_lost() before the node exits (E6). A change in what
+the crossing is, as the server sees it, produces exactly one CrossingEvent, per 06's "Which
+changes produce a CrossingEvent".
+
+From sensorOffline (a lost radar, or a live start) it waits for a range frame before saying
+anything else: only a frame shows a train that is already stopped.
 
 Log-only mode is not a state: the same machine runs, and every event carries the flag.
 """
@@ -20,7 +24,7 @@ from mavradar_edge.detector.classifier import RuleBasedClassifier, TrainClassifi
 from mavradar_edge.detector.settings import DetectorSettings
 from mavradar_edge.detector.states import FAULTED, IDLE, DetectorState, Evidence
 from mavradar_edge.detector.track import Track, TrackBuilder
-from mavradar_edge.radar.source import OcReport, Reading
+from mavradar_edge.radar.source import OcReport, RangeFrame, Reading
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +59,11 @@ class Detector:
         classifier: TrainClassifier | None = None,
         time_of: Callable[[float], datetime] = wall_clock,
         new_id: Callable[[], str] = lambda: str(uuid4()),
+        start_offline: bool = False,
     ) -> None:
         """`background` is required: without a map of the empty crossing there's no seeing a stopped
-        train. Capturing one is calibration (E5)."""
+        train. Capturing one is calibration (E5). `start_offline` is for the real radar: until its
+        first range frame the crossing is sensorOffline, never clear (E6). A replay starts clear."""
         self._node_id = node_id
         self._crossing_id = crossing_id
         self._log_only = log_only
@@ -68,7 +74,7 @@ class Detector:
         self._tracks = TrackBuilder(settings)
         self._band = BandWatcher(background, settings)
         self._map_version = background.version
-        self._state: DetectorState = IDLE
+        self._state: DetectorState = FAULTED if start_offline else IDLE
         self._last_reading_t: float | None = None
         self._quiet_since: float | None = None
         self._train_calls: deque[float] = deque()  # times the detector reported a train
@@ -87,10 +93,12 @@ class Detector:
     def on_reading(self, reading: Reading) -> CrossingEvent | None:
         t = reading.t
         self._last_reading_t = t
-        track = self._tracks.add(reading)
         self._band.add(reading)
+        track = self._tracks.add(reading, self._band.last_occupied_t)
         if isinstance(reading, OcReport):
             self._check_oc(reading)
+        if self._state is FAULTED and not isinstance(reading, RangeFrame):
+            return None
 
         occupied = self._band.occupied(t)
         still_s = self._tracks.still_s(t)
@@ -119,6 +127,13 @@ class Detector:
         if now - self._last_reading_t >= self._s.fault_after_s:
             return self._move(FAULTED, now, None)
         return None
+
+    def radar_lost(self) -> CrossingEvent | None:
+        """The radar is gone or silent and the node is about to exit: sensorOffline, dated at the
+        last reading heard."""
+        if self._state is FAULTED:
+            return None
+        return self._move(FAULTED, self._last_reading_t or 0.0, None)
 
     def _move(self, new: DetectorState, at: float, track: Track | None) -> CrossingEvent | None:
         old, self._state = self._state, new

@@ -55,11 +55,23 @@ def test_the_track_band_is_bands_18_to_22() -> None:
     assert MAP.track_bands(S) == range(18, 23)
 
 
-def test_train_sized_needs_three_track_bands() -> None:
+def test_train_sized_needs_three_metres_of_track() -> None:
     assert MAP.track_occupied(frame(**TRAIN), S)
     assert MAP.track_occupied(frame(b18=88, b19=88, b20=88), S)
     assert not MAP.track_occupied(frame(b20=88), S)  # one band: a person
     assert not MAP.track_occupied(frame(b25=88, b26=88, b27=88), S)  # past the rail: the road
+
+
+def test_train_sized_means_the_same_metres_with_the_real_radars_bands() -> None:
+    fine = BackgroundMap(0.3407, (4.0,) * 80)
+    track = list(fine.track_bands(S))
+
+    def lit(bands: int) -> RangeFrame:
+        return RangeFrame(0, 0.3407, tuple(88.0 if i in track[:bands] else 4.0 for i in range(80)))
+
+    assert not fine.track_occupied(lit(3), S)  # 1 m: a person, though it's three bands
+    assert not fine.track_occupied(lit(8), S)  # 2.7 m
+    assert fine.track_occupied(lit(9), S)  # 3.1 m
 
 
 def test_a_frame_from_other_radar_settings_is_refused() -> None:
@@ -110,8 +122,8 @@ def run(name: str) -> list[Verdict]:
     builder, watcher, classifier = TrackBuilder(S), BandWatcher(background, S), RuleBasedClassifier(S)
     seen: list[Verdict] = []
     for reading in ReplaySource(DATA / f"{name}.jsonl", speed=0).readings():
-        track = builder.add(reading)
         watcher.add(reading)
+        track = builder.add(reading, watcher.last_occupied_t)
         v = classifier.classify(track, watcher.occupied(reading.t), builder.still_s(reading.t))
         if not seen or seen[-1] is not v:
             seen.append(v)

@@ -58,7 +58,7 @@ def test_a_blank_log_only_still_means_on() -> None:
 
 
 def test_range_bin_size() -> None:
-    assert NodeConfig.from_env(BASE).range_bin_m == 1.0
+    assert NodeConfig.from_env(BASE).range_bin_m == 0.3407  # what the OPS243-C's ?z says
     assert NodeConfig.from_env(BASE | {"MAVRADAR_NODE_RANGE_BIN_M": "0.34"}).range_bin_m == 0.34
 
 

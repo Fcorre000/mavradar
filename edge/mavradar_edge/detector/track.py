@@ -1,16 +1,19 @@
 """Track: one thing the radar keeps seeing, built up reading by reading.
 
-Speed and range reports arrive separately and are never paired (radar/source.py). The track
-takes its duration, speed and direction from the speed reports, and from the range reports only
-when something strong was last seen in the track band. The classifier relates them by asking for
-both at once, never by matching one speed to one distance.
+Speed and range are measured separately and never paired (radar/source.py). The track takes its
+duration, speed and direction from the speed reports, and from the range frames only when the
+track band last looked train-sized (the BandWatcher decides, against the background map). The
+classifier relates them by asking for both at once, never by matching one speed to one distance.
+
+Not from range reports: they list only the strongest echo, and a mast or gate arm nearer the
+radar can outshout a train on every line (E6 bench test).
 """
 
 import statistics
 from dataclasses import dataclass, field
 
 from mavradar_edge.detector.settings import DetectorSettings
-from mavradar_edge.radar.source import RangeReport, Reading, SpeedReport
+from mavradar_edge.radar.source import Reading, SpeedReport
 
 RECENT = 10  # speed readings that decide the current direction
 
@@ -21,7 +24,7 @@ class Track:
     last_t: float  # latest strong speed reading
     now: float  # the latest reading of any kind
     speeds_mps: list[float] = field(default_factory=list[float])  # every strong reading, signed
-    last_in_band_t: float | None = None  # latest strong range reading in the track band
+    last_in_band_t: float | None = None  # latest range frame with the track band train-sized
 
     @property
     def duration_s(self) -> float:
@@ -48,7 +51,6 @@ class TrackBuilder:
     def __init__(self, settings: DetectorSettings) -> None:
         self._settings = settings
         self._track: Track | None = None
-        self._last_in_band_t: float | None = None
         self._last_motion_t: float | None = None
 
     def still_s(self, now: float) -> float:
@@ -59,13 +61,9 @@ class TrackBuilder:
     def track(self) -> Track | None:
         return self._track
 
-    def add(self, reading: Reading) -> Track | None:
+    def add(self, reading: Reading, last_in_band_t: float | None = None) -> Track | None:
+        """`last_in_band_t`: the latest range frame that showed the track band train-sized."""
         s = self._settings
-        if isinstance(reading, RangeReport):
-            band = [o for o in reading.objects if s.track_band_min_m <= o.m <= s.track_band_max_m]
-            if any(o.magnitude >= s.min_magnitude for o in band):
-                self._last_in_band_t = reading.t
-
         track = self._track
         if track is not None and reading.t - track.last_t > s.gap_s:
             track = None  # gone for longer than a gap between cars
@@ -89,6 +87,6 @@ class TrackBuilder:
 
         if track is not None:
             track.now = reading.t
-            track.last_in_band_t = self._last_in_band_t
+            track.last_in_band_t = last_in_band_t
         self._track = track
         return track

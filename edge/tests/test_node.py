@@ -3,9 +3,11 @@ hangs never holds detection up (09 E3 done-when)."""
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
+
+import pytest
 
 from mavradar_edge.buffer.event_buffer import MemoryEventBuffer, SqliteEventBuffer
 from mavradar_edge.detector.background import BackgroundMap
@@ -13,6 +15,7 @@ from mavradar_edge.detector.detector import Detector
 from mavradar_edge.detector.settings import DetectorSettings
 from mavradar_edge.node import run, run_detection
 from mavradar_edge.radar.replay import ReplaySource
+from mavradar_edge.radar.source import RadarLost, RangeFrame, Reading
 from mavradar_edge.transport.transport import FakeTransport
 from mavradar_edge.uplink.uplink import Uplink
 from tests.factories import START, drain
@@ -96,3 +99,25 @@ def test_a_server_that_is_down_leaves_everything_in_the_buffer() -> None:
     run(train(), detector(), buffer, Uplink(buffer, transport))
 
     assert buffer.count() == 3
+
+
+class LostRadar:
+    """A real radar that answers once, then goes away."""
+
+    def readings(self) -> Iterator[Reading]:
+        yield RangeFrame(100, MAP.bin_size_m, MAP.normal)
+        raise RadarLost("nothing readable from the radar for 10 s")
+
+    def range_frames(self, seconds: float) -> Iterator[RangeFrame]:
+        return iter(())
+
+
+def test_a_lost_radar_stores_sensor_offline_before_the_node_exits() -> None:
+    buffer = MemoryEventBuffer()
+
+    with pytest.raises(RadarLost):  # still raised: the node exits 1 and systemd restarts it
+        run_detection(LostRadar(), detector(), buffer)
+
+    pending = buffer.oldest_pending()
+    assert pending is not None and buffer.count() == 1
+    assert (pending.body["fromState"], pending.body["toState"]) == ("clear", "sensorOffline")

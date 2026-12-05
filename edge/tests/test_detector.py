@@ -35,14 +35,15 @@ S = DetectorSettings()
 MAP = BackgroundMap.from_frames(list(ReplaySource(DATA / "empty_track.jsonl", speed=0).range_frames(1e9)))
 
 
-def detector(log_only: bool = True) -> Detector:
+def detector(log_only: bool = True, background: BackgroundMap = MAP, start_offline: bool = False) -> Detector:
     return Detector(
         node_id="node-a",
         crossing_id="794980D",
         log_only=log_only,
-        background=MAP,
+        background=background,
         settings=S,
         time_of=lambda t: START + timedelta(seconds=t),
+        start_offline=start_offline,
     )
 
 
@@ -130,21 +131,34 @@ def test_a_clear_is_dated_when_the_train_left_not_when_it_was_confirmed() -> Non
 # The clear hold
 
 
+TRAIN_FRAME = tuple(88.0 if i in MAP.track_bands(S) else v for i, v in enumerate(MAP.normal))
+
+
+def train(t: float) -> list[Reading]:
+    """One radar frame of a train crossing. The range line names only the strongest echo, here the
+    mast at 8 m, as on the bench; only the range frame shows the train in the track band."""
+    return [
+        SpeedReport(t, (Speed(-11, 90),)),
+        RangeReport(t, (Distance(8.0, 900),)),
+        RangeFrame(t, MAP.bin_size_m, TRAIN_FRAME),
+    ]
+
+
 def train_then(gap_s: float, then: float, quiet_s: float = 30) -> list[Reading]:
     """A train present for 12 s, a gap with nothing at all, then (optionally) more train, then
     `quiet_s` of an empty crossing."""
     readings: list[Reading] = []
     t = 100.0
     while t < 112:
-        readings += [SpeedReport(t, (Speed(-11, 90),)), RangeReport(t, (Distance(20.5, 90),))]
+        readings += train(t)
         t += 0.2
     t += gap_s
     while t < 112 + gap_s + then:
-        readings += [SpeedReport(t, (Speed(-11, 90),)), RangeReport(t, (Distance(20.5, 90),))]
+        readings += train(t)
         t += 0.2
     end = t + quiet_s
     while t < end:  # then quiet: nothing moving, empty band frames
-        readings.append(RangeFrame(t, 1.0, MAP.normal))
+        readings.append(RangeFrame(t, MAP.bin_size_m, MAP.normal))
         t += 0.5
     return readings
 
@@ -171,24 +185,57 @@ def test_silence_is_sensor_offline_and_recovery_reports_what_it_sees() -> None:
     assert offline is not None and (offline.from_state, offline.to_state) == (R.CLEAR, R.SENSOR_OFFLINE)
     assert d.tick(201) is None  # only once
 
-    back = d.on_reading(RangeFrame(202, 1.0, MAP.normal))
+    back = d.on_reading(RangeFrame(202, MAP.bin_size_m, MAP.normal))
     assert back is not None and (back.from_state, back.to_state) == (R.SENSOR_OFFLINE, R.CLEAR)
 
 
 def test_recovery_on_a_stopped_train_reports_stopped() -> None:
     d = detector()
-    d.on_reading(RangeFrame(100, 1.0, MAP.normal))
+    d.on_reading(RangeFrame(100, MAP.bin_size_m, MAP.normal))
     d.tick(120)
-    stopped_train = tuple(88.0 if 18 <= i <= 22 else v for i, v in enumerate(MAP.normal))
+    stopped_train = tuple(88.0 if i in MAP.track_bands(S) else v for i, v in enumerate(MAP.normal))
 
-    back = d.on_reading(RangeFrame(121, 1.0, stopped_train))
+    back = d.on_reading(RangeFrame(121, MAP.bin_size_m, stopped_train))
 
     assert back is not None and back.to_state is R.STOPPED
 
 
+def test_the_real_radar_is_sensor_offline_until_its_first_range_frame() -> None:
+    d = detector(start_offline=True)
+    assert d.current_status().state is R.SENSOR_OFFLINE  # what the first heartbeat says
+
+    assert d.on_reading(SpeedReport(100, (Speed(1, 90),))) is None
+    assert (
+        d.on_reading(RangeReport(100.05, (Distance(8.0, 900),))) is None
+    )  # a range line shows no stopped train
+    back = d.on_reading(RangeFrame(100.05, MAP.bin_size_m, MAP.normal))
+
+    assert back is not None and (back.from_state, back.to_state) == (R.SENSOR_OFFLINE, R.CLEAR)
+
+
+def test_a_train_already_stopped_at_start_up_is_reported_stopped_not_clear() -> None:
+    d = detector(start_offline=True)
+
+    events = run([RangeReport(100, (Distance(8.0, 900),)), RangeFrame(100, MAP.bin_size_m, TRAIN_FRAME)], d)
+
+    assert changes(events) == [(R.SENSOR_OFFLINE, R.STOPPED)]
+
+
+def test_a_lost_radar_reports_sensor_offline_once_dated_at_the_last_reading() -> None:
+    d = detector()
+    run(log("truck").readings(), d)
+    last = START + timedelta(seconds=max(r.t for r in log("truck").readings()))
+
+    lost = d.radar_lost()
+
+    assert lost is not None and (lost.from_state, lost.to_state) == (R.CLEAR, R.SENSOR_OFFLINE)
+    assert lost.occurred_at == last
+    assert d.radar_lost() is None
+
+
 def test_no_fault_while_readings_keep_coming() -> None:
     d = detector()
-    d.on_reading(RangeFrame(100, 1.0, MAP.normal))
+    d.on_reading(RangeFrame(100, MAP.bin_size_m, MAP.normal))
 
     assert d.tick(109) is None
 
@@ -211,7 +258,7 @@ def test_agreeing_oc_reports_log_nothing(caplog: pytest.LogCaptureFixture) -> No
 
 def test_a_long_oc_report_with_no_call_is_a_likely_miss(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING):
-        run([RangeFrame(100, 1.0, MAP.normal), oc(100, 240, 1500)])
+        run([RangeFrame(100, MAP.bin_size_m, MAP.normal), oc(100, 240, 1500)])
 
     assert "likely miss" in caplog.text
 
@@ -223,3 +270,12 @@ def test_a_short_oc_report_during_a_call_is_a_likely_false_alarm(caplog: pytest.
         run([*(r for r in readings if r.t <= call_time), oc(124, 125.5, 20)])
 
     assert "likely false alarm" in caplog.text
+
+
+def test_the_real_radar_on_the_bench_plays_through_and_a_walker_is_never_a_train() -> None:
+    # Indoors, one person walking 0.6 to 2.4 m away (docs/RADAR_BENCH_2026-12-04.md). Too cluttered
+    # to tune anything with; it proves real output runs through the whole detector.
+    bench = ReplaySource(DATA / "walk_2026-12-04_1601.jsonl", speed=0)
+    own_map = BackgroundMap.from_frames(list(bench.range_frames(1e9)))
+
+    assert run(bench.readings(), detector(background=own_map)) == []

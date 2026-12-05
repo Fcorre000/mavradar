@@ -81,7 +81,8 @@ def moved(frames: list[RangeFrame], candidate: BackgroundMap, s: DetectorSetting
     it became the median) and then left."""
     track = candidate.track_bands(s)
     return any(
-        sum(abs(frame.bins[i] - candidate.normal[i]) > s.map_margin for i in track) >= s.min_occupied_bands
+        sum(abs(frame.bins[i] - candidate.normal[i]) > s.map_margin for i in track) * candidate.bin_size_m
+        >= s.min_occupied_m
         for frame in frames
     )
 
@@ -122,9 +123,9 @@ def describe(summary: CalibrationSummary, s: DetectorSettings) -> str:
         for i in range(len(new.normal))
         if old is not None and abs(new.normal[i] - old.normal[i]) > s.map_margin
     }
-    lines.append("  band        new   current")
+    lines.append("  band          new   current")
     for i in sorted(set(track) | changed):
-        where = f"{i * new.bin_size_m:g}-{(i + 1) * new.bin_size_m:g} m"
+        where = f"{i * new.bin_size_m:.1f}-{(i + 1) * new.bin_size_m:.1f} m"
         was = f"{old.normal[i]:7.1f}" if old is not None else "      -"
-        lines.append(f"  {where:<10}{new.normal[i]:6.1f}  {was}  {'track' if i in track else 'changed'}")
+        lines.append(f"  {where:<12}{new.normal[i]:6.1f}  {was}  {'track' if i in track else 'changed'}")
     return "\n".join(lines)

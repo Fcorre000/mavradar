@@ -11,9 +11,8 @@ systemd restarts the node (E7). A thread that died quietly would leave a node th
 but never reports, which the server can only see as offline. Stopping hard is safe: the buffer
 survives it, the same as a power cut.
 
-No command-line entry point yet: starting for real needs a saved background map (E5) and the
-service on the Pi (E7). Noticing a radar that goes silent (Detector.tick) needs a source that can
-time out, which arrives with the real radar (E6); a replayed log never goes silent.
+A real radar that goes silent or away raises RadarLost (E6). Detection stores a sensorOffline
+event first, so the server learns why, then lets it end the process (exit 1, systemd restarts).
 """
 
 import logging
@@ -24,7 +23,7 @@ from collections.abc import Callable
 from mavradar_edge.buffer.event_buffer import EventBuffer
 from mavradar_edge.detector.detector import Detector
 from mavradar_edge.health.reporter import HeartbeatSender
-from mavradar_edge.radar.source import RadarSource
+from mavradar_edge.radar.source import RadarLost, RadarSource
 from mavradar_edge.uplink.uplink import Uplink
 
 logger = logging.getLogger(__name__)
@@ -52,11 +51,18 @@ def run_detection(
     on_stored: Callable[[], object] = lambda: None,
 ) -> None:
     """Runs until the source ends. `on_stored` is called after each event is safely in the buffer."""
-    for reading in source.readings():
-        event = detector.on_reading(reading)
+    try:
+        for reading in source.readings():
+            event = detector.on_reading(reading)
+            if event is not None:
+                buffer.store(event)
+                on_stored()
+    except RadarLost:
+        event = detector.radar_lost()
         if event is not None:
-            buffer.store(event)
+            buffer.store(event)  # sent after the restart if not before
             on_stored()
+        raise
 
 
 def run(

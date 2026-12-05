@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class DetectorSettings:
-    # A speed or range reading counts only above this raw magnitude. It decides what counts as a
-    # reading, never "train": a person close by can out-echo a vehicle far away.
+    # A speed reading counts only above this raw magnitude. It decides what counts as a reading,
+    # never "train": a person close by can out-echo a vehicle far away.
     min_magnitude: float = 40.0
     # A track survives a gap this long with no strong speed reading (the gaps between cars).
     gap_s: float = 3.0
@@ -25,9 +25,10 @@ class DetectorSettings:
     # saw ~0.06 m/s with nothing moving), so they never count toward a track or as movement.
     clutter_mps: float = 0.3
     # Background map: a band is "something new" when its echo is this far above its own normal,
-    # and the track is occupied when at least this many track bands are (one is a person).
+    # and the track is occupied when the new track bands add up to at least this many metres.
+    # Metres, not bands, so it means the same at any band size (a person is under one metre).
     map_margin: float = 30.0
-    min_occupied_bands: float = 3
+    min_occupied_m: float = 3.0
     # Stopped: the track band occupied and nothing moving for this long (06: "the stop threshold").
     stop_s: float = 10.0
     # "Occupied" comes from the latest range frame and stops counting once frames stop this long.
@@ -43,5 +44,5 @@ class DetectorSettings:
     oc_min_time_s: float = 10.0
     oc_min_length_m: float = 100.0
     # Calibration (E5): a capture with fewer range frames than this is thrown out (the radar
-    # dropped out). The default 300 s capture gets about 150 at the radar's 2 s frame rate.
+    # dropped out). The real radar prints about 10 frames a second, so a 300 s capture gets ~3,000.
     calibration_min_frames: float = 30

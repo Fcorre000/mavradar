@@ -34,7 +34,7 @@ DATA = Path(__file__).parent / "data"
 S = DetectorSettings()
 EMPTY = list(ReplaySource(DATA / "empty_track.jsonl", speed=0).range_frames(1e9))
 NOW = datetime(2026, 11, 25, 16, 4, 5, tzinfo=UTC)
-TRACK = range(18, 23)  # the 1 m bands inside 18 to 23 m
+TRACK = BackgroundMap.from_frames(EMPTY).track_bands(S)  # the bands inside 18 to 23 m
 
 
 def parked(frames: list[RangeFrame]) -> list[RangeFrame]:
@@ -103,8 +103,18 @@ def test_a_train_that_sat_through_most_of_it_and_left_is_movement() -> None:
     frames = parked(EMPTY[:40]) + EMPTY[40:]
     candidate = BackgroundMap.from_frames(frames)
 
-    assert candidate.normal[20] == 88.0
+    assert candidate.normal[TRACK[0]] == 88.0
     assert moved(frames, candidate, S)
+
+
+def test_a_person_crossing_the_track_band_isnt_movement() -> None:
+    # A metre of track: not train-sized, and the median drops it from the map anyway.
+    person = [
+        replace(f, bins=tuple(88.0 if i in TRACK[:3] else v for i, v in enumerate(f.bins))) for f in EMPTY[:5]
+    ]
+    frames = person + EMPTY[5:]
+
+    assert not moved(frames, BackgroundMap.from_frames(frames), S)
 
 
 def test_too_few_frames_are_thrown_out(store: MapStore, saved: BackgroundMap) -> None:
@@ -187,7 +197,8 @@ def test_the_summary_shows_the_track_bands_next_to_the_current_map(
     text = describe(summary, S)
 
     assert "Compared with the current map (old)" in text
-    assert all(f"{i}-{i + 1} m" in text for i in TRACK)
+    size = EMPTY[0].bin_size_m
+    assert all(f"{i * size:.1f}-{(i + 1) * size:.1f} m" in text for i in TRACK)
 
 
 def test_a_thrown_out_capture_says_why() -> None:
@@ -259,13 +270,17 @@ def test_the_command_reports_a_thrown_out_capture(tmp_path: Path) -> None:
     assert main(["--seconds", "1000"], env(tmp_path, "train_passing"), ask=never, out=lambda _: None) == 1
 
 
-def test_the_command_needs_a_radar(tmp_path: Path) -> None:
+def test_the_command_reports_a_missing_radar(tmp_path: Path, service: list[str]) -> None:
     printed: list[str] = []
     settings = env(tmp_path)
-    del settings["MAVRADAR_NODE_REPLAY_LOG"]
+    del settings["MAVRADAR_NODE_REPLAY_LOG"]  # so it reads the real radar, which isn't there
 
-    assert main([], settings, out=printed.append) == 2
-    assert "E6" in printed[0]
+    assert (
+        main([], settings | {"MAVRADAR_NODE_RADAR_PORT": str(tmp_path / "ttyACM0")}, out=printed.append) == 1
+    )
+    assert any("Lost the radar: can't open the radar" in line for line in printed)
+    assert service == ["stop", "start"]
+    assert not (tmp_path / "maps" / "current.json").exists()
 
 
 def test_the_command_sends_heartbeats_that_say_calibrating(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 # edge
 
-Python detection service for the field node. **So far:** settings (`config.py`) and the `RadarSource` interface with a replay source that plays recorded logs, so the node can be built and tested with no radar (E1). The log format and the synthetic logs are in `tests/data/`. The detector (`mavradar_edge/detector/`, E2) turns readings into CrossingEvents: a track and a rule-based classifier for moving trains, a background map of the empty crossing for stopped ones, and a state machine that sends one event per real change. Every threshold is a `MAVRADAR_NODE_*` setting. Each event goes into a SQLite buffer (`buffer/`) before anything is sent, and the uplink (`uplink/`, E3) sends the oldest one in its own thread through a swappable transport (`transport/`), deleting it only once the server has answered for it. A third thread (`health/`, E4) sends a heartbeat every 30 seconds; a failed one is dropped, and battery and temperature are deliberately impossible stubs (0 V, -999 °C) until that hardware is wired. An unexpected error in the uplink or heartbeat thread exits the process (code 1) so systemd can restart the node. `python -m mavradar_edge.calibrate` captures a new background map (E5): it throws out a capture with movement or too few frames, warns if the track bands look train-sized next to the current map, and saves only on the maintainer's y, keeping the previous map in `data/maps/`. Until the real radar adapter (E6) it calibrates from `MAVRADAR_NODE_REPLAY_LOG`. `python -m mavradar_edge` starts the node (E7); on the Pi it runs as a systemd user service, below. With no background map saved it doesn't detect: its heartbeats say calibrating, so the crossing shows Unknown, until `calibrate` saves one.
+Python detection service for the field node. **So far:** settings (`config.py`) and the `RadarSource` interface with a replay source that plays recorded logs, so the node can be built and tested with no radar (E1). The log format and the synthetic logs are in `tests/data/`. The detector (`mavradar_edge/detector/`, E2) turns readings into CrossingEvents: a track and a rule-based classifier for moving trains, a background map of the empty crossing for stopped ones, and a state machine that sends one event per real change. Every threshold is a `MAVRADAR_NODE_*` setting. Each event goes into a SQLite buffer (`buffer/`) before anything is sent, and the uplink (`uplink/`, E3) sends the oldest one in its own thread through a swappable transport (`transport/`), deleting it only once the server has answered for it. A third thread (`health/`, E4) sends a heartbeat every 30 seconds; a failed one is dropped, and battery and temperature are deliberately impossible stubs (0 V, -999 °C) until that hardware is wired. An unexpected error in the uplink or heartbeat thread exits the process (code 1) so systemd can restart the node. `python -m mavradar_edge.calibrate` captures a new background map (E5): it throws out a capture with movement or too few frames, warns if the track bands look train-sized next to the current map, and saves only on the maintainer's y, keeping the previous map in `data/maps/`. The real radar adapter (`radar/ops243.py`, E6) sends the OPS243-C its settings every time it opens the port, skips replies and lines it can't read, and raises `RadarLost` when the radar is unplugged or has sent nothing readable for `MAVRADAR_NODE_FAULT_AFTER_S` (10 s): the node stores a `sensorOffline` event and exits 1, and the restart sends the settings again. On the real radar the node starts at `sensorOffline` and says nothing else until its first range frame. `python -m mavradar_edge.record` saves what the radar prints in the replay format. `python -m mavradar_edge` starts the node (E7); on the Pi it runs as a systemd user service, below. With no background map saved it doesn't detect: its heartbeats say calibrating, so the crossing shows Unknown, until `calibrate` saves one.
 
 It will run on a Raspberry Pi Zero 2 W next to an OmniPreSense OPS243-C radar (Doppler plus FMCW range, so it can see a stopped train), classify trains, and POST events to the ingest API in `server/`. While there is one node, it sits at the crossing, within radar range; a second node later means spacing the two out, one on each side (blueprint D4). Either way, at least 50 ft from the nearest rail.
 
@@ -15,7 +15,7 @@ Read `docs/MAVRADAR_HANDOFF.md` and its amendments (latest: `docs/MAVRADAR_HANDO
 
 ## Run it on the Pi
 
-The Pi Zero 2 W already has Raspberry Pi OS, Python 3.13, uv and Tailscale. Everything below runs on the Pi as its normal user (the one in the `dialout` group, which the radar's serial port will need in E6).
+The Pi Zero 2 W already has Raspberry Pi OS, Python 3.13, uv and Tailscale. Everything below runs on the Pi as its normal user (the one in the `dialout` group, which the radar's serial port needs).
 
 **1. Get the code.** The service expects the repo at `~/mavradar`.
 
@@ -33,7 +33,7 @@ chmod 600 .env
 nano .env
 ```
 
-Set `MAVRADAR_NODE_ID`, `MAVRADAR_NODE_CROSSING_ID`, `MAVRADAR_NODE_SERVER_URL` and `MAVRADAR_NODE_KEY`. Leave `MAVRADAR_NODE_LOG_ONLY` commented out: the node then runs log-only, so the server records every event and alerts nobody. Until the radar adapter arrives (E6), set `MAVRADAR_NODE_REPLAY_LOG=tests/data/empty_track.jsonl`: it makes no events, so nothing made-up reaches the real server's crossing history. It plays for 2 minutes, then the node stops (exit 0) until E6 brings a radar that doesn't end. Never put the node's location in this file or anywhere in the repo.
+Set `MAVRADAR_NODE_ID`, `MAVRADAR_NODE_CROSSING_ID`, `MAVRADAR_NODE_SERVER_URL` and `MAVRADAR_NODE_KEY`. Leave `MAVRADAR_NODE_LOG_ONLY` commented out: the node then runs log-only, so the server records every event and alerts nobody. With the radar plugged in, leave `MAVRADAR_NODE_REPLAY_LOG` commented out: the node reads the radar at `/dev/ttyACM0` (`MAVRADAR_NODE_RADAR_PORT`). Without the radar, set `MAVRADAR_NODE_REPLAY_LOG=tests/data/empty_track.jsonl`: it makes no events, so nothing made-up reaches the real server's crossing history. It plays for 2 minutes, then the node stops (exit 0). Never put the node's location in this file or anywhere in the repo.
 
 **3. Install the service.** Linger makes your user services start at boot, before anyone logs in. It's the one step that needs sudo.
 
@@ -52,7 +52,7 @@ systemctl --user status mavradar-edge
 journalctl --user -u mavradar-edge -f
 ```
 
-With no map yet, the log says so and the node only sends heartbeats saying calibrating. Exit codes: 0 means the replay log finished (no restart), 1 a failure (restarted after 5 s), 2 a setting is missing or wrong (no restart; the reason is the last line of the log).
+With no map yet, the log says so and the node only sends heartbeats saying calibrating. Exit codes: 0 means the replay log finished (no restart), 1 a failure, including a radar that's unplugged or silent (restarted after 5 s), 2 a setting is missing or wrong (no restart; the reason is the last line of the log).
 
 **5. Calibrate.** `calibrate` reads the same settings, stops the service while it uses the radar, and starts it again when it ends, however it ends. Load the settings into your shell first:
 
@@ -62,6 +62,24 @@ set -a; . ./.env; set +a
 ```
 
 To go back to the previous map after a bad calibration, copy `data/maps/previous.json` over `data/maps/current.json` and run `systemctl --user restart mavradar-edge`.
+
+**6. Record the radar.** `record` also stops the service while it has the radar, and starts it again. About 45 MB an hour, so keep recordings short, and never put a place in the file name:
+
+```bash
+set -a; . ./.env; set +a
+mkdir -p ~/recordings
+.venv/bin/python -m mavradar_edge.record ~/recordings/walk_$(date +%F_%H%M).jsonl --seconds 30
+```
+
+### Tests with the radar (Jira SCRUM-63)
+
+The bench scene isn't a crossing, so first keep its events off the real server, the same way as the power test below: `cp .env .env.real`, then in `.env` comment out `MAVRADAR_NODE_REPLAY_LOG` and set `MAVRADAR_NODE_SERVER_URL=http://localhost:9` and `MAVRADAR_NODE_BUFFER_PATH=data/bench.db`. Plug the radar into the Pi's middle USB port with the OTG cable. `ls -l /dev/ttyACM0` shows group `dialout`, and `groups` lists `dialout`.
+
+1. **Record.** Run step 6 and walk in front of the radar. Pass: it prints "Saved N readings", and the file replays: `.venv/bin/python -c "import sys; from mavradar_edge.radar.replay import ReplaySource as R; print(len(list(R(sys.argv[1], speed=0).readings())))" ~/recordings/<the file>` prints a number, not an error.
+2. **Calibrate live, and measure it.** Step away from the radar, then `/usr/bin/time -v .venv/bin/python -m mavradar_edge.calibrate` (if `/usr/bin/time` is missing, `sudo apt install time`), and answer `y`. Pass: a clean capture of about 3,000 frames and a saved map. Write down "Maximum resident set size" from the end of the output (the Pi Zero 2 W has 512 MB).
+3. **Run on the radar.** `systemctl --user restart mavradar-edge`, wait a minute, then `systemctl --user status mavradar-edge -n 30`. Pass: "detecting with map ...", still running, and no "nothing readable" or "port failed" lines.
+4. **Unplug it.** Pull the radar's USB cable. Pass: within about 10 s the log says the radar's port failed (or it can't open the radar), and `systemctl --user show mavradar-edge -p NRestarts` keeps counting up every few seconds. Plug it back in. Pass: the next restart stays up, and the log shows no new errors.
+5. Clean up: `mv .env.real .env`, `rm data/bench.db*`, `systemctl --user restart mavradar-edge`. The map from step 2 is of your bench, not the crossing; calibrate again once the radar is mounted.
 
 ### Tests to run on the Pi (Jira SCRUM-64)
 
