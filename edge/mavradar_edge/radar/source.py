@@ -15,6 +15,9 @@ from typing import Protocol
 
 from mavradar_edge.contract import Direction
 
+# One raw range band on the OPS243-C: what ?z reported on the bench (docs/RADAR_BENCH_2026-12-04.md).
+OPS243_RANGE_BIN_M = 0.3407
+
 
 @dataclass(frozen=True)
 class Speed:
@@ -67,7 +70,7 @@ class OcReport:
     total_frames: int
     frames_per_mps: float
     length_m: float  # max speed x time in view, so overstated
-    speed_change: float
+    speed_change_mps_per_sec: float  # (max speed - min speed) / time in view
 
 
 @dataclass(frozen=True)
@@ -83,9 +86,16 @@ class RangeFrame:
 Reading = SpeedReport | RangeReport | OcReport | RangeFrame
 
 
+class RadarLost(Exception):
+    """The real radar is gone (its port closed) or silent (nothing readable for a while, as after a
+    brownout that reset its settings). The node reports sensorOffline and exits 1, so systemd
+    restarts it, which sends the radar its settings again (E6, E7)."""
+
+
 class RadarSource(Protocol):
     def readings(self) -> Iterator[Reading]:
-        """Every reading as it happens, all kinds together, in time order."""
+        """Every reading as it happens, all kinds together, in time order. The real radar raises
+        RadarLost instead of ever ending."""
         ...
 
     def range_frames(self, seconds: float) -> Iterator[RangeFrame]:

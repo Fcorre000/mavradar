@@ -69,7 +69,7 @@ class BackgroundMap:
         """Something train-sized on the track: enough track bands well above their normal. One band
         alone is something small, like a person."""
         new = set(self.new_bands(frame, settings.map_margin))
-        return len(new & set(self.track_bands(settings))) >= settings.min_occupied_bands
+        return len(new & set(self.track_bands(settings))) * self.bin_size_m >= settings.min_occupied_m
 
 
 class MapStore:
@@ -120,18 +120,21 @@ def _write(path: Path, text: str) -> None:
 
 
 class BandWatcher:
-    """Keeps whether the track band was occupied in the latest range frame."""
+    """Keeps whether the track band was occupied in the latest range frame, and when it last was."""
 
     def __init__(self, background: BackgroundMap, settings: DetectorSettings) -> None:
         self._map = background
         self._settings = settings
         self._occupied = False
         self._frame_t: float | None = None
+        self.last_occupied_t: float | None = None
 
     def add(self, reading: Reading) -> None:
         if isinstance(reading, RangeFrame):
             self._occupied = self._map.track_occupied(reading, self._settings)
             self._frame_t = reading.t
+            if self._occupied:
+                self.last_occupied_t = reading.t
 
     def occupied(self, now: float) -> bool:
         """False once frames stop arriving, so a radar that goes quiet can't leave a train stopped."""

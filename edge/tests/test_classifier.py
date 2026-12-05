@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from mavradar_edge.detector.background import BackgroundMap, BandWatcher
 from mavradar_edge.detector.classifier import RuleBasedClassifier, Verdict, oc_says_train
 from mavradar_edge.detector.settings import DetectorSettings
 from mavradar_edge.detector.track import Track, TrackBuilder
@@ -22,21 +23,19 @@ def speed(t: float, mps: float = 11.0, magnitude: float = 90.0) -> SpeedReport:
     return SpeedReport(t, (Speed(mps, magnitude),))
 
 
-def band(t: float, m: float = 20.5, magnitude: float = 90.0) -> RangeReport:
-    return RangeReport(t, (Distance(m, magnitude), Distance(8.0, 40.0)))
-
-
-def build(*readings: SpeedReport | RangeReport) -> Track | None:
+def build(*readings: SpeedReport | RangeReport, band_at: float | None = None) -> Track | None:
+    """`band_at`: when a range frame showed the track band train-sized (the BandWatcher decides
+    that against the map; test_background.py covers it)."""
     builder = TrackBuilder(S)
     track = None
     for reading in readings:
-        track = builder.add(reading)
+        track = builder.add(reading, band_at if band_at is not None and band_at <= reading.t else None)
     return track
 
 
-def verdict(*readings: SpeedReport | RangeReport) -> Verdict:
+def verdict(*readings: SpeedReport, band_at: float | None = None) -> Verdict:
     # Moving-train rules only; the background map and stopped are in test_background.py.
-    return RuleBasedClassifier(S).classify(build(*readings), occupied=False, still_s=0.0)
+    return RuleBasedClassifier(S).classify(build(*readings, band_at=band_at), occupied=False, still_s=0.0)
 
 
 def steady(seconds: float, mps: float = 11.0, every: float = 0.2) -> list[SpeedReport]:
@@ -69,47 +68,49 @@ def test_the_strongest_object_above_the_floor_counts() -> None:
     assert track is not None and track.speeds_mps == [1.3]  # strongest first, as the radar lists them
 
 
-def in_band(*readings: SpeedReport | RangeReport) -> bool:
-    track = build(*readings)
-    return track is not None and track.in_band(S.band_window_s)
+def test_in_band_comes_from_the_range_frames_not_the_range_reports() -> None:
+    # A range report listing something strong at 20.5 m doesn't count: only the strongest echo
+    # makes the line, so the reports can't be trusted to show the train (E6 bench test).
+    strong_at_the_rail = RangeReport(0.1, (Distance(20.5, 900.0),))
+    no_frame = build(speed(0), strong_at_the_rail)
+    framed = build(speed(0), speed(0.1), band_at=0.1)
 
-
-def test_the_track_band_counts_only_strong_echoes_inside_it() -> None:
-    assert not in_band(speed(0), band(0.1, m=25))  # the road, past the rail
-    assert not in_band(speed(0), band(0.1, magnitude=20))  # too weak
-    assert in_band(speed(0), band(0.1))
+    assert no_frame is not None and not no_frame.in_band(S.band_window_s)
+    assert framed is not None and framed.in_band(S.band_window_s)
 
 
 def test_one_dropped_band_reading_doesnt_lose_the_train() -> None:
-    track = build(band(0), *steady(4)[1:])  # last in band at 0 s, now 4 s: inside the 5 s window
+    track = build(*steady(4), band_at=0)  # last in band at 0 s, now 4 s: inside the 5 s window
 
     assert track is not None and track.in_band(S.band_window_s)
+    gone = build(*steady(6), band_at=0)  # 6 s since: past the window
+    assert gone is not None and not gone.in_band(S.band_window_s)
 
 
 # The rules
 
 
 def test_present_needs_duration_speed_and_the_band() -> None:
-    assert verdict(*steady(10), band(10)) is V.TRAIN_PRESENT
+    assert verdict(*steady(10), band_at=9) is V.TRAIN_PRESENT
 
 
 @pytest.mark.parametrize(
-    "readings",
+    ("readings", "band_at"),
     [
-        [*steady(9), band(9)],  # too short: a truck
-        [*steady(10, mps=1.3), band(10)],  # too slow: a walker
-        steady(10, mps=-11),  # never in the band, never toward
+        (steady(9), 8),  # too short: a truck
+        (steady(10, mps=1.3), 9),  # too slow: a walker
+        (steady(10, mps=-11), None),  # never in the band, never toward
     ],
     ids=["too short", "too slow", "off the track"],
 )
-def test_present_fails_if_any_one_is_missing(readings: list[SpeedReport | RangeReport]) -> None:
-    assert verdict(*readings) is not V.TRAIN_PRESENT
+def test_present_fails_if_any_one_is_missing(readings: list[SpeedReport], band_at: float | None) -> None:
+    assert verdict(*readings, band_at=band_at) is not V.TRAIN_PRESENT
 
 
 def test_strength_alone_never_makes_a_train() -> None:
     loud = [SpeedReport(i * 0.2, (Speed(0.5, 900.0),)) for i in range(60)]  # 12 s, very strong, slow
 
-    assert verdict(*loud, band(12)) is V.NOT_A_TRAIN
+    assert verdict(*loud, band_at=11) is V.NOT_A_TRAIN
 
 
 def test_approaching_needs_duration_speed_and_toward() -> None:
@@ -121,7 +122,7 @@ def test_approaching_needs_duration_speed_and_toward() -> None:
 def test_a_train_reaching_the_crossing_stays_approaching_until_confirmed() -> None:
     # At the crossing it moves across, not toward the radar, but it is in the band.
     assert (
-        verdict(*steady(4), *(speed(4 + i * 0.2, -11) for i in range(1, 15)), band(6.8))
+        verdict(*steady(4), *(speed(4 + i * 0.2, -11) for i in range(1, 15)), band_at=6)
         is V.TRAIN_APPROACHING
     )
 
@@ -142,11 +143,15 @@ def test_oc_says_train_only_when_long_in_view_and_long() -> None:
 # Every log and recording through track and classifier
 
 
+EMPTY = BackgroundMap.from_frames(list(ReplaySource(DATA / "empty_track.jsonl", speed=0).range_frames(1e9)))
+
+
 def verdicts(source: RadarSource) -> list[Verdict]:
-    builder, classifier = TrackBuilder(S), RuleBasedClassifier(S)
+    builder, watcher, classifier = TrackBuilder(S), BandWatcher(EMPTY, S), RuleBasedClassifier(S)
     seen: list[Verdict] = []
     for reading in source.readings():
-        track = builder.add(reading)
+        watcher.add(reading)
+        track = builder.add(reading, watcher.last_occupied_t)
         v = classifier.classify(track, occupied=False, still_s=builder.still_s(reading.t))
         if not seen or seen[-1] is not v:
             seen.append(v)

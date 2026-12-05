@@ -5,6 +5,7 @@ in milliseconds and the test still sees exactly how long the replay would have w
 """
 
 import json
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,8 @@ OC = {
     "total_frames": 8,
     "frames_per_mps": 0.6015,
     "length_m": 21.3,
-    "speed_change": 0.045,
+    "speed_change_mps_per_sec": 0.045,
+    "object_class": "car",  # the radar's own guess, often wrong; nothing reads it
 }
 
 
@@ -49,8 +51,9 @@ def ranges(t: float, **change: object) -> str:
     )
 
 
-def fft(t: float, **change: object) -> str:
-    return json.dumps({"time": f"{t:.3f}", "FFT": [5.5, 90.0]} | change)
+def fft(**change: object) -> str:
+    # No time: the radar prints an FFT line right after its frame's range line.
+    return json.dumps({"FFT": [5.5, 90.0]} | change)
 
 
 def oc(**change: object) -> str:
@@ -72,7 +75,7 @@ def test_reads_every_line_type_as_the_radar_prints_it(tmp_path: Path) -> None:
         '{"recordedAt": "2026-11-05T14:00:00Z", "source": "ops243"}',
         speed(120.0),
         ranges(120.1),
-        fft(120.5),
+        fft(),
         "",
         oc(end_time="121.600"),
     )
@@ -82,7 +85,7 @@ def test_reads_every_line_type_as_the_radar_prints_it(tmp_path: Path) -> None:
     assert list(replay.readings()) == [
         SpeedReport(120.0, (Speed(11.2, 95.2),)),
         RangeReport(120.1, (Distance(20.5, 90), Distance(8, 40))),
-        RangeFrame(120.5, 0.5, (5.5, 90.0)),
+        RangeFrame(120.1, 0.5, (5.5, 90.0)),
         OcReport(121.6, False, 120.0, 121.6, 1600, 13.3, 12.7, 91, 70, 8, 0.6015, 21.3, 0.045),
     ]
 
@@ -114,6 +117,20 @@ def test_unknown_fields_are_ignored(tmp_path: Path) -> None:
     assert len(list(ReplaySource(write(tmp_path, speed(1, direction="inbound")), speed=0).readings())) == 1
 
 
+def test_an_fft_line_takes_the_time_of_the_range_line_before_it(tmp_path: Path) -> None:
+    # The radar's order when an OC summary lands in a frame: range, OC, FFT.
+    lines = (ranges(10.0), oc(end_time="9.8"), fft(), speed(10.04), ranges(10.1), fft())
+
+    readings = list(ReplaySource(write(tmp_path, *lines), speed=0).readings())
+
+    assert [r.t for r in readings if isinstance(r, RangeFrame)] == [10.0, 10.1]
+
+
+def test_an_fft_line_with_no_range_line_before_it_fails(tmp_path: Path) -> None:
+    with pytest.raises(LogFormatError, match="line 1: an FFT line takes its time from a range line"):
+        ReplaySource(write(tmp_path, fft(), ranges(1.0)))
+
+
 def test_an_oc_report_printed_a_little_late_keeps_its_place(tmp_path: Path) -> None:
     readings = list(ReplaySource(write(tmp_path, speed(122.0), oc(end_time="121.600")), speed=0).readings())
 
@@ -135,7 +152,8 @@ def test_an_oc_report_printed_a_little_late_keeps_its_place(tmp_path: Path) -> N
         (speed(5, speed=[]), "line 2: speed must have 1 to 16 values"),
         (speed(5, unit="mph"), "line 2: unit must be 'mps'"),
         (ranges(5, range=["-1", "8"]), "line 2: range is out of range"),
-        (fft(5, FFT=[]), "line 2: FFT must be a non-empty list"),
+        (fft(FFT=[]), "line 2: FFT must be a non-empty list"),
+        (oc(speed_change_mps_per_sec=None), "line 2: speed_change_mps_per_sec must be a number"),
         (oc(classifier="car"), "line 2: classifier must be object_inbound or object_outbound"),
         (oc(length_m="long"), "line 2: length_m must be a number"),
         (speed(0.5), "line 2: time goes backwards"),
@@ -144,7 +162,7 @@ def test_an_oc_report_printed_a_little_late_keeps_its_place(tmp_path: Path) -> N
 )
 def test_a_bad_line_fails_at_load_with_its_line_number(tmp_path: Path, line: str, message: str) -> None:
     with pytest.raises(LogFormatError, match=message):
-        ReplaySource(write(tmp_path, speed(1.0), line))
+        ReplaySource(write(tmp_path, ranges(1.0), line))
 
 
 # Timing
@@ -189,7 +207,8 @@ def test_readings_arrive_one_wait_at_a_time(tmp_path: Path) -> None:
 
 
 def test_range_frames_cover_the_asked_seconds(tmp_path: Path) -> None:
-    replay = ReplaySource(write(tmp_path, fft(3), speed(4), fft(5), fft(7), fft(9)), speed=0)
+    lines = (ranges(3), fft(), speed(4), ranges(5), fft(), ranges(7), fft(), ranges(9), fft())
+    replay = ReplaySource(write(tmp_path, *lines), speed=0)
 
     assert [f.t for f in replay.range_frames(5)] == [3, 5, 7]  # from 3 s, for 5 s, frames only
 
@@ -238,3 +257,28 @@ def test_a_log_plays_through_the_radar_source_protocol() -> None:
     source: RadarSource = ReplaySource(DATA / "truck.jsonl", speed=0)
 
     assert any(isinstance(r, OcReport) for r in source.readings())
+
+
+# The real radar on the bench (docs/RADAR_BENCH_2026-12-04.md)
+
+
+def test_the_bench_recording_loads() -> None:
+    bench = ReplaySource(DATA / "walk_2026-12-04_1601.jsonl", speed=0)
+    readings = list(bench.readings())
+    counts = Counter(type(r) for r in readings)
+
+    assert bench.recorded_at == "2026-12-04T22:01:39Z"
+    assert counts == {RangeReport: 425, RangeFrame: 425, SpeedReport: 93, OcReport: 12}
+    assert {(f.bin_size_m, len(f.bins)) for f in readings if isinstance(f, RangeFrame)} == {(0.3407, 512)}
+
+
+def test_each_bench_fft_lines_up_with_its_own_range_line() -> None:
+    # The radar's range line reports the FFT's peak (bench: 425 of 425), so a frame stamped with the
+    # wrong range line would point somewhere else.
+    readings = list(ReplaySource(DATA / "walk_2026-12-04_1601.jsonl", speed=0).readings())
+    range_at = {r.t: r.objects[0] for r in readings if isinstance(r, RangeReport)}
+
+    for frame in (r for r in readings if isinstance(r, RangeFrame)):
+        peak = max(range(len(frame.bins)), key=frame.bins.__getitem__)
+        assert abs(peak * frame.bin_size_m - range_at[frame.t].m) < 0.1  # printed to 0.1 m
+        assert frame.bins[peak] == range_at[frame.t].magnitude

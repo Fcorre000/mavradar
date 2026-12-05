@@ -20,7 +20,8 @@ from mavradar_edge.calibration.calibrator import Calibrator, describe
 from mavradar_edge.config import ConfigError, NodeConfig
 from mavradar_edge.detector.background import MapStore
 from mavradar_edge.health.reporter import HealthReporter, HeartbeatSender
-from mavradar_edge.radar.replay import ReplaySource
+from mavradar_edge.radar.ops243 import source_for
+from mavradar_edge.radar.source import RadarLost
 from mavradar_edge.transport.transport import HttpsTransport
 
 SERVICE = "mavradar-edge"
@@ -40,7 +41,8 @@ def main(
     out: Callable[[str], object] = print,
     service: Callable[[str], bool] | None = None,
 ) -> int:
-    """0: saved or rejected. 1: the capture was thrown out. 2: the node isn't set up for it."""
+    """0: saved or rejected. 1: the capture was thrown out or the radar was lost. 2: the node isn't
+    set up for it."""
     parser = argparse.ArgumentParser(prog="python -m mavradar_edge.calibrate", description=__doc__)
     parser.add_argument("--seconds", type=float, default=300.0, help="how long to capture (default 300)")
     args = parser.parse_args(argv)
@@ -49,13 +51,8 @@ def main(
     except ConfigError as error:
         out(f"Not set up: {error}")
         return 2
-    if config.replay_log is None:
-        out("No radar adapter yet (E6): set MAVRADAR_NODE_REPLAY_LOG to calibrate from a recorded log.")
-        return 2
-
     service = service or systemctl
-    source = ReplaySource(config.replay_log, speed=config.replay_speed, range_bin_m=config.range_bin_m)
-    calibrator = Calibrator(source, MapStore(config.map_dir), config.detector)
+    calibrator = Calibrator(source_for(config), MapStore(config.map_dir), config.detector)
     heartbeats = None
     try:
         service("stop")  # before the radar is opened, and before our heartbeats start
@@ -70,7 +67,11 @@ def main(
             heartbeats = HeartbeatSender(reporter, transport)
             threading.Thread(target=heartbeats.run_forever, name="heartbeats", daemon=True).start()
         out(f"Capturing for {args.seconds:g} s. Keep the track clear.")
-        summary = calibrator.start(args.seconds)
+        try:
+            summary = calibrator.start(args.seconds)
+        except RadarLost as error:
+            out(f"Lost the radar: {error}. The saved map is unchanged.")
+            return 1
         out(describe(summary, config.detector))
         if summary.candidate is None:
             return 1
@@ -88,12 +89,12 @@ def main(
             out(f"The node service wasn't started again. On the node, run: systemctl --user start {SERVICE}")
 
 
-def _exit(signum: int, frame: FrameType | None) -> None:
+def exit_on_signal(signum: int, frame: FrameType | None) -> None:
     # By default SIGHUP and SIGTERM end Python without running finally blocks; this runs them.
     raise SystemExit(128 + signum)
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGHUP, _exit)  # the SSH session dropped
-    signal.signal(signal.SIGTERM, _exit)
+    signal.signal(signal.SIGHUP, exit_on_signal)  # the SSH session dropped
+    signal.signal(signal.SIGTERM, exit_on_signal)
     sys.exit(main())

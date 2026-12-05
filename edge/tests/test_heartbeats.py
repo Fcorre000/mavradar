@@ -132,7 +132,7 @@ def test_the_stubs_are_impossible_values_and_say_so_in_the_log(caplog: pytest.Lo
 
 def test_status_follows_the_detector() -> None:
     d = detector()
-    d.on_reading(RangeFrame(100, 1.0, MAP.normal))
+    d.on_reading(RangeFrame(100, MAP.bin_size_m, MAP.normal))
     assert d.current_status() == DetectorStatus(NodeStatus.DETECTING, ReportedState.CLEAR, "map-7")
 
     d.tick(200)  # the radar went silent

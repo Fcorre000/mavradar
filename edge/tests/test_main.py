@@ -1,12 +1,15 @@
 """The start-up command (09 E7, Jira SCRUM-64): its exit codes, which the service's restart rule
-depends on, waiting with calibrating heartbeats when there's no map, and a full replay run."""
+depends on, waiting with calibrating heartbeats when there's no map, a full replay run, and the
+real radar going quiet (E6)."""
 
 import configparser
+import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -14,6 +17,7 @@ from mavradar_edge.__main__ import main
 from mavradar_edge.buffer.event_buffer import SqliteEventBuffer
 from mavradar_edge.detector.background import BackgroundMap, MapStore
 from mavradar_edge.radar.replay import ReplaySource
+from tests.test_ops243 import FakeRadar
 from tests.test_transport import KEY, Server
 
 EDGE = Path(__file__).parents[1]
@@ -38,7 +42,7 @@ def env(tmp_path: Path, server_url: str = "http://127.0.0.1:9", log: str = "trai
 
 @pytest.mark.parametrize(
     "missing",
-    ["MAVRADAR_NODE_ID", "MAVRADAR_NODE_SERVER_URL", "MAVRADAR_NODE_KEY", "MAVRADAR_NODE_REPLAY_LOG"],
+    ["MAVRADAR_NODE_ID", "MAVRADAR_NODE_SERVER_URL", "MAVRADAR_NODE_KEY"],
 )
 def test_a_missing_setting_exits_2(tmp_path: Path, missing: str, caplog: pytest.LogCaptureFixture) -> None:
     settings = env(tmp_path)
@@ -112,3 +116,31 @@ def test_with_no_map_it_only_sends_calibrating_heartbeats(tmp_path: Path) -> Non
     assert (body["status"], body["state"], body["mapVersion"]) == ("calibrating", "sensorOffline", "none")
     assert all(path == "/heartbeats" for path, _, _, _ in server.requests)  # no detection, no events
     assert "no background map saved" in stderr
+
+
+def test_the_real_radar_starts_offline_and_a_silent_one_exits_1(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    empty = BackgroundMap.from_frames(
+        list(ReplaySource(DATA / "empty_track.jsonl", speed=0).range_frames(1e9)), "m1"
+    )
+    MapStore(tmp_path / "maps").save(empty)
+    radar = FakeRadar(
+        '{"time":1588.836, "unit" : "m", "magnitude":40, "range":8.1}',
+        json.dumps({"FFT": list(empty.normal)}),  # one frame of the empty crossing, then nothing
+    )
+    server = Server()
+    settings = {k: v for k, v in env(tmp_path, server.url).items() if k != "MAVRADAR_NODE_REPLAY_LOG"}
+    try:
+        code = main(settings | {"MAVRADAR_NODE_RADAR_PORT": radar.port, "MAVRADAR_NODE_FAULT_AFTER_S": "0.5"})
+    finally:
+        server.close()
+        radar.close()
+
+    bodies = [cast(dict[str, str], body) for path, _, _, body in server.requests if path == "/events"]
+    sent = [(body["fromState"], body["toState"]) for body in bodies]
+    left = SqliteEventBuffer(tmp_path / "events.db").count()
+    expected = [("sensorOffline", "clear"), ("clear", "sensorOffline")]
+    assert code == 1  # systemd restarts it, and the restart sends the radar its settings again
+    assert sent == expected[: len(sent)] and len(sent) + left == 2
+    assert "nothing readable from the radar" in caplog.text

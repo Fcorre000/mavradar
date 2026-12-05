@@ -2,10 +2,12 @@
 
     uv run python -m scripts.make_logs
 
-Made up, not recorded: shaped like what the OPS243-C should print in JSON mode (OJ, with OM, oM,
-OT and OC on) from a node at the crossing, within about 100 m, with the rail about 20 m away
-because the node sits 50+ ft from it. Seeded, so the same script always writes the same logs.
-Change the scenarios here, not the .jsonl files.
+Made up, not recorded: shaped like what the OPS243-C prints in JSON mode (OJ, with OM, oM, OT,
+OC and oF on; checked on the bench, docs/RADAR_BENCH_2026-12-04.md) from a node at the crossing,
+within about 100 m, with the rail about 20 m away because the node sits 50+ ft from it. The shape
+is real; the echo levels are guesses until a train is recorded, and frames come every 2 s instead
+of the radar's ~10 a second to keep the files small. Seeded, so the same script always writes the
+same logs. Change the scenarios here, not the .jsonl files.
 """
 
 import json
@@ -13,26 +15,23 @@ import random
 from collections.abc import Iterator
 from pathlib import Path
 
+from mavradar_edge.radar.source import OPS243_RANGE_BIN_M as BIN_M
+
 DATA = Path(__file__).parents[1] / "tests" / "data"
 
 POWER_ON_S = 100.0  # the radar's clock counts from power-on, so a log doesn't start at 0
 REPORT_EVERY_S = 0.2
 RANGE_EVERY_S = 0.5
 FFT_EVERY_S = 2.0
-BINS = 60  # 1 m bands, 0 to 60 m
-TRACK_BAND = range(18, 23)
+BINS = 512  # 0.3407 m bands, 0 to about 174 m
+TRACK_BAND = range(int(18 / BIN_M), int(23 / BIN_M) + 1)  # the rail, 18 to 23 m out
 CLUTTER = {8.0: 40.0, 14.0: 35.0}  # a signal mast and a gate arm: always there, never moving
 TRAIN_SPEED_MPS = 11.0  # about 25 mph
 
 
-def text(value: float) -> str:
-    # In JSON mode the radar sends numbers as text.
-    return f"{value:.2f}"
-
-
-def values(items: list[float]) -> str | list[str]:
+def values(items: list[float]) -> float | list[float]:
     # One object prints as a single value; several as a list. Both appear, so both get parsed.
-    return text(items[0]) if len(items) == 1 else [text(v) for v in items]
+    return round(items[0], 2) if len(items) == 1 else [round(v, 2) for v in items]
 
 
 class Log:
@@ -47,7 +46,7 @@ class Log:
         """objects: (signed speed, magnitude), strongest first; positive is toward the radar."""
         jittered = [(v + self.rng.uniform(-0.3, 0.3), m + self.rng.uniform(-4, 4)) for v, m in objects]
         jittered.sort(key=lambda o: -o[1])
-        line: dict[str, object] = {"time": f"{POWER_ON_S + t:.3f}", "unit": "mps"}
+        line: dict[str, object] = {"time": round(POWER_ON_S + t, 3), "unit": "mps"}
         line["magnitude"] = values([m for _, m in jittered])
         line["speed"] = values([v for v, _ in jittered])
         self.add(t, line)
@@ -56,21 +55,23 @@ class Log:
         """Distances to whatever reflects, moving or not: the clutter is always in the list."""
         everything: list[tuple[float, float]] = [*CLUTTER.items(), *(extra or [])]
         objects = sorted(everything, key=lambda o: -o[1])[:3]
-        line: dict[str, object] = {"time": f"{POWER_ON_S + t:.3f}", "unit": "m"}
+        line: dict[str, object] = {"time": round(POWER_ON_S + t, 3), "unit": "m"}
         line["magnitude"] = values([m + self.rng.uniform(-2, 2) for _, m in objects])
         line["range"] = values([r for r, _ in objects])
         self.add(t, line)
 
-    def fft(self, t: float, train_on_track: bool = False, object_at: int | None = None) -> None:
+    def fft(self, t: float, train_on_track: bool = False, object_at_m: float | None = None) -> None:
+        """The range FFT. It has no time: the radar prints it right after its frame's range line
+        (and after an OC line, if one lands in that frame), so it must follow a range line at t."""
         bins = [self.rng.uniform(2, 6) for _ in range(BINS)]
         for distance, level in CLUTTER.items():
-            bins[int(distance)] = level
+            bins[int(distance / BIN_M)] = level
         if train_on_track:
             for i in TRACK_BAND:
                 bins[i] = self.rng.uniform(80, 95)
-        if object_at is not None:
-            bins[object_at] = 70
-        self.add(t, {"time": f"{POWER_ON_S + t:.3f}", "FFT": [round(b, 1) for b in bins]})
+        if object_at_m is not None:
+            bins[int(object_at_m / BIN_M)] = 70
+        self.add(t, {"FFT": [round(b, 1) for b in bins]}, order=3)
 
     def oc(self, start: float, end: float, max_speed: float, min_speed: float, magnitude: float) -> None:
         """The radar's summary once an object has left the beam, printed after its last report."""
@@ -78,8 +79,8 @@ class Log:
         frames = round(seconds / REPORT_EVERY_S)
         line: dict[str, object] = {
             "classifier": "object_outbound",
-            "start_time": f"{POWER_ON_S + start:.3f}",
-            "end_time": f"{POWER_ON_S + end:.3f}",
+            "start_time": round(POWER_ON_S + start, 3),
+            "end_time": round(POWER_ON_S + end, 3),
             "delta_time_msec": round(seconds * 1000),
             "max_speed_mps": round(max_speed, 2),
             "min_speed_mps": round(min_speed, 2),
@@ -88,7 +89,7 @@ class Log:
             "total_frames": frames,
             "frames_per_mps": round(frames / max_speed, 4),
             "length_m": round(max_speed * seconds, 1),
-            "speed_change": round((max_speed - min_speed) / max_speed, 3),
+            "speed_change_mps_per_sec": round((max_speed - min_speed) / seconds, 3),
         }
         self.add(end, line, order=2)
 
@@ -174,7 +175,7 @@ def truck() -> None:
     for t in steps(20, 21.6, REPORT_EVERY_S):
         log.speed(t, [(-13.0, 75.0)])
         log.ranges(t, [(25.0, 70.0)])
-    log.fft(21.0, object_at=25)
+    log.fft(21.0, object_at_m=25)
     log.oc(20, 21.6, 13.3, 12.7, 70)
     log.background(21.6, 60)
     log.write("truck.jsonl")
