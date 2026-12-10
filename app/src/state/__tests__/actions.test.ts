@@ -1,9 +1,10 @@
 
-import { startApp, toggleFollow } from '../actions';
+import { setTheme, startApp, toggleFollow } from '../actions';
 import { source } from '@/data';
 import { stepAlerts, shouldDeliver } from '@/domain/alerts';
 import { deliverAlert } from '@/lib/alert-delivery';
 import { getState, setState, setUi } from '../store';
+import { savePrefs } from '../prefs';
 import type { SourceSnapshot } from '@/domain/types';
 import type { AppState } from '../store';
 import { FOLLOW_LIMIT_MESSAGE } from '@/domain/follow-limit';
@@ -199,4 +200,28 @@ describe('onSnapshot local notification rules', () => {
     );
   });
 
+});
+
+
+describe('setTheme', () => {
+  const prefsWith = (themes: AppState['prefs']['themes']) =>
+    ({ prefs: { style: 'clarity', themes }, permission: 'denied' }) as unknown as AppState;
+
+  beforeEach(() => jest.clearAllMocks());
+
+  test('remembers the pick for the current style only', () => {
+    jest.mocked(getState).mockReturnValue(prefsWith({ signal: 'cobalt' }));
+
+    setTheme('graphite');
+
+    expect(jest.mocked(savePrefs).mock.calls[0][0].themes).toEqual({ signal: 'cobalt', clarity: 'graphite' });
+  });
+
+  test("undefined goes back to the style's own colors", () => {
+    jest.mocked(getState).mockReturnValue(prefsWith({ signal: 'cobalt', clarity: 'graphite' }));
+
+    setTheme(undefined);
+
+    expect(jest.mocked(savePrefs).mock.calls[0][0].themes).toEqual({ signal: 'cobalt' });
+  });
 });

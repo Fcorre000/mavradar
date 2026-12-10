@@ -1,5 +1,5 @@
-import { pillRadius, styleFor, StyleOrder, Styles, textStyle, type FontWeightToken, type StyleId } from '../styles';
-import { BrandFont, Layout, Radius, Size, TypeScale } from '../theme';
+import { paletteForStyle, pillRadius, styleFor, StyleOrder, Styles, textStyle, type FontWeightToken, type StyleId } from '../styles';
+import { BrandFont, BrandSchemes, DefaultBrand, Layout, Radius, Size, TypeScale } from '../theme';
 
 // Every style must cover the whole app and keep it usable. Contrast for styles with their own
 // colors is in theme.test.ts.
@@ -12,6 +12,10 @@ describe.each(ids)('%s', (id) => {
 
   test('is offered in Settings', () => {
     expect(StyleOrder).toContain(id);
+  });
+
+  test('shows exactly one train animation on Status: the model or the side-view scene', () => {
+    expect(style.crossingModel !== (style.trainScene !== null)).toBe(true);
   });
 
   test('defines every type token, with room for the line', () => {
@@ -66,4 +70,37 @@ test('pill radius never exceeds half the height', () => {
 
 test('an unknown style falls back to Signal', () => {
   expect(styleFor('nope' as StyleId)).toBe(Styles.signal);
+});
+
+
+describe('a color theme in a style', () => {
+  const graphite = BrandSchemes.graphite;
+
+  test('with no theme picked, a style shows its own colors, and Signal shows Transit Navy', () => {
+    expect(paletteForStyle('clarity', undefined, 'light')).toBe(Styles.clarity.palettes?.light);
+    expect(paletteForStyle('signal', undefined, 'dark')).toBe(BrandSchemes[DefaultBrand].dark);
+  });
+
+  test('Signal shows a theme exactly as it is', () => {
+    expect(paletteForStyle('signal', 'graphite', 'light')).toEqual(graphite.light);
+  });
+
+  test('Clarity keeps white rows on a gray page: light swaps the theme\'s two colors, and sheets take the page', () => {
+    const light = paletteForStyle('clarity', 'graphite', 'light');
+    expect([light.background, light.backgroundElement, light.sheet]).toEqual([graphite.light.backgroundElement, graphite.light.background, graphite.light.backgroundElement]);
+    // Dark already has lighter rows on a darker page, so only the sheet follows the page.
+    const dark = paletteForStyle('clarity', 'graphite', 'dark');
+    expect([dark.background, dark.backgroundElement, dark.sheet]).toEqual([graphite.dark.background, graphite.dark.backgroundElement, graphite.dark.background]);
+    expect(light.primary).toBe(graphite.light.primary); // everything else is the theme's
+  });
+
+  test('Model Crossing swaps in light too, and its sheets take the row color', () => {
+    const light = paletteForStyle('model', 'graphite', 'light');
+    expect([light.background, light.backgroundElement, light.sheet]).toEqual([graphite.light.backgroundElement, graphite.light.background, graphite.light.background]);
+  });
+
+  test('Civic already lays its colors out like the themes, so nothing swaps', () => {
+    const light = paletteForStyle('civic', 'graphite', 'light');
+    expect([light.background, light.backgroundElement]).toEqual([graphite.light.background, graphite.light.backgroundElement]);
+  });
 });

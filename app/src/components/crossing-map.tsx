@@ -37,7 +37,7 @@ type Props = {
 export const CrossingMap = memo(function CrossingMap({ crossings, states, selectedId, following, onSelect, onDrag, topPadding, bottomPadding }: Props) {
   const scheme = useScheme();
   // Markers only redraw when remounted, so their keys carry the color theme and style as well as the scheme.
-  const brand = useApp((s) => s.prefs.theme);
+  const brand = useApp((s) => s.prefs.themes[s.prefs.style]);
   const styleId = useApp((s) => s.prefs.style);
   const pitch = useStyle().mapPitch;
   const mapRef = useRef<MapView>(null);

@@ -29,7 +29,7 @@ import { Overpass_800ExtraBold } from '@expo-google-fonts/overpass/800ExtraBold'
 import type { FontSource } from 'expo-font';
 import type { TextStyle } from 'react-native';
 
-import { BrandFont, Layout, Radius, Size, TypeScale, type Palette } from './theme';
+import { BrandFont, DefaultBrand, Layout, paletteFor, Radius, Size, TypeScale, type BrandScheme, type Palette } from './theme';
 
 export type FontWeightToken = 300 | 400 | 500 | 600 | 700 | 800;
 export type TextVariant = keyof typeof TypeScale;
@@ -60,6 +60,20 @@ export type Depth = {
   tonalBase: string;
   /** `boxShadow` cast upward by the pinned footer when content scrolls under it. */
   lift: string;
+};
+
+/** Scenery for the train scene. The freight cars, crossbucks, gate arms and lamps keep their real colors. */
+export type Scenery = { ground: string; road: string; dash: string; ballast: string; tie: string; rail: string; post: string; planks: string };
+
+/** One side-view train for Signal, Clarity and Civic, drawn as sharp as the style (canvas page "Train animations"). */
+export type TrainScene = {
+  /** 'soft': rounded (Signal). 'crisp': small corners and a hairline outline (Clarity). 'square': no rounding (Civic). */
+  edges: 'soft' | 'crisp' | 'square';
+  scenery: { light: Scenery; dark: Scenery };
+  /** 'glide' moves the cars smoothly; 'step' moves them a car length at a time. */
+  motion: 'glide' | 'step';
+  /** 'caption': a caption row under a hairline (Clarity). 'board': a header, a footer and a rule under the occupied track (Civic). */
+  extra: 'none' | 'caption' | 'board';
 };
 
 export interface AppStyle {
@@ -119,8 +133,10 @@ export interface AppStyle {
   buttonIcon: 'leading' | 'trailing';
   /** Raised plates and buttons, by scheme. Null: flat. */
   depth: { light: Depth; dark: Depth } | null;
-  /** Status shows a model of the crossing above the status card. */
+  /** Status shows a model of the crossing above the status card (Model Crossing). */
   crossingModel: boolean;
+  /** Status shows the side-view train scene above the status card, drawn this way. Null with the model. */
+  trainScene: TrainScene | null;
   /** Map camera pitch in degrees. 0 looks straight down. */
   mapPitch: number;
   /** How the pinned Directions footer separates from content scrolling under it. 'shadow' needs `depth`. */
@@ -168,7 +184,7 @@ const faces = (face: (w: FontWeightToken) => FontFace) =>
 export const Styles = {
   signal: {
     name: 'Signal',
-    description: 'The original MavRadar look. Calm by default, with five color themes.',
+    description: 'The original MavRadar look. Calm by default.',
     fonts: {
       [BrandFont.regular]: AtkinsonHyperlegibleNext_400Regular,
       [BrandFont.medium]: AtkinsonHyperlegibleNext_500Medium,
@@ -193,13 +209,23 @@ export const Styles = {
     },
     space: { screen: Layout.screenPadding, card: Layout.cardPadding, section: Layout.sectionGap },
     size: { button: Size.button, buttonCompact: Size.touchTarget, row: Size.row, rowTall: Size.listRow, header: Size.header },
-    statusCardMinHeight: Size.statusCardMinHeight,
+    // The train scene above already carries the alarm, so Blocked and Stopped size to content.
+    statusCardMinHeight: 0,
     rows: 'flat',
     header: 'standard',
     selection: 'fill',
     buttonIcon: 'leading',
     depth: null,
     crossingModel: false,
+    trainScene: {
+      edges: 'soft',
+      motion: 'glide',
+      extra: 'none',
+      scenery: {
+        light: { ground: '#E4DED2', road: '#5A5F66', dash: '#F2EFE6', ballast: '#A4A7AB', tie: '#6B5646', rail: '#4E5258', post: '#1F2124', planks: '#8C8F94' },
+        dark: { ground: '#1C2A42', road: '#2A3142', dash: '#5E6166', ballast: '#4C4F54', tie: '#3A2F27', rail: '#9CA0A6', post: '#0E0F11', planks: '#3A3D42' },
+      },
+    },
     mapPitch: 0,
     footerEdge: 'none',
     padMiddleDot: false,
@@ -246,13 +272,23 @@ export const Styles = {
     radius: { card: 22, button: 999, sheet: 26, chip: 999, segmented: 9, snackbar: 14, panel: 14, notification: 22, group: 12, timeline: 6, pill: 999 },
     space: { screen: 16, card: 20, section: 20 },
     size: { button: 50, buttonCompact: 48, row: 48, rowTall: 60, header: 52 },
-    statusCardMinHeight: Size.statusCardMinHeight,
+    // The train scene above already carries the alarm, so Blocked and Stopped size to content.
+    statusCardMinHeight: 0,
     rows: 'inset',
     header: 'large',
     selection: 'fill',
     buttonIcon: 'leading',
     depth: null,
     crossingModel: false,
+    trainScene: {
+      edges: 'crisp',
+      motion: 'glide',
+      extra: 'caption',
+      scenery: {
+        light: { ground: '#E5E5EA', road: '#3A3A3C', dash: '#F2F2F7', ballast: '#AEAEB2', tie: '#636366', rail: '#48484A', post: '#1C1C1E', planks: '#8E8E93' },
+        dark: { ground: '#2C2C2E', road: '#3A3A3C', dash: '#8E8E93', ballast: '#48484A', tie: '#3A3A3C', rail: '#AEAEB2', post: '#636366', planks: '#48484A' },
+      },
+    },
     mapPitch: 0,
     footerEdge: 'hairline',
     padMiddleDot: false,
@@ -304,13 +340,23 @@ export const Styles = {
     radius: { card: 0, button: 0, sheet: 0, chip: 0, segmented: 0, snackbar: 0, panel: 0, notification: 0, group: 0, timeline: 0, pill: 0 },
     space: { screen: 16, card: 16, section: 16 },
     size: { button: 48, buttonCompact: 48, row: 48, rowTall: 64, header: 64 },
-    statusCardMinHeight: Size.statusCardMinHeight,
+    // The train scene above already carries the alarm, so Blocked and Stopped size to content.
+    statusCardMinHeight: 0,
     rows: 'flat',
     header: 'standard',
     selection: 'underline',
     buttonIcon: 'trailing',
     depth: null,
     crossingModel: false,
+    trainScene: {
+      edges: 'square',
+      motion: 'step',
+      extra: 'board',
+      scenery: {
+        light: { ground: '#E0E0E0', road: '#393939', dash: '#F4F4F4', ballast: '#A8A8A8', tie: '#6F6F6F', rail: '#525252', post: '#161616', planks: '#8D8D8D' },
+        dark: { ground: '#393939', road: '#161616', dash: '#6F6F6F', ballast: '#525252', tie: '#393939', rail: '#A8A8A8', post: '#8D8D8D', planks: '#525252' },
+      },
+    },
     mapPitch: 0,
     footerEdge: 'hairline',
     padMiddleDot: false,
@@ -374,6 +420,7 @@ export const Styles = {
       dark: { plate: '0px 6px 16px rgba(0, 0, 0, 0.5)', primaryBase: '#22448F', tonalBase: '#0F0C0A', lift: '0px -6px 16px rgba(0, 0, 0, 0.40)' },
     },
     crossingModel: true,
+    trainScene: null,
     mapPitch: 38,
     footerEdge: 'shadow',
     padMiddleDot: true,
@@ -391,6 +438,34 @@ export const StyleOrder: StyleId[] = ['signal', 'clarity', 'civic', 'model'];
 
 export function styleFor(id: StyleId): AppStyle {
   return Styles[id] ?? Styles[DefaultStyle];
+}
+
+/**
+ * The colors a style shows: its own (Transit Navy for Signal, which has none) when no theme is
+ * picked for it, or the picked theme laid out the way the style lays out its own colors. Clarity
+ * and Model Crossing put white rows on a darker page in light mode, the reverse of the themes, so
+ * there the theme's page and row colors swap; sheets follow whichever of the two the style's do.
+ */
+export function paletteForStyle(id: StyleId, brand: BrandScheme | undefined, scheme: 'light' | 'dark'): Palette {
+  const own = styleFor(id).palettes?.[scheme];
+  if (!brand) return own ?? paletteFor(DefaultBrand, scheme);
+  const theme = paletteFor(brand, scheme);
+  if (!own) return theme;
+  const rowsLighter = (p: Palette) => luminance(p.backgroundElement) > luminance(p.background);
+  const swap = rowsLighter(theme) !== rowsLighter(own);
+  const page = swap ? theme.backgroundElement : theme.background;
+  const rows = swap ? theme.background : theme.backgroundElement;
+  const sheet = own.sheet === own.background ? page : own.sheet === own.backgroundElement ? rows : theme.sheet;
+  return { ...theme, background: page, backgroundElement: rows, sheet };
+}
+
+/** Relative luminance of a #RRGGBB color (WCAG). */
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
 /** Corner radius for a round control of this height: fully round at most. */
