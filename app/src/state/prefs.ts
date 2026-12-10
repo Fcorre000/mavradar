@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DefaultStyle, Styles, type StyleId } from '@/constants/styles';
 import { BrandSchemes, type BrandScheme } from '@/constants/theme';
 import type { AlertType } from '@/domain/alerts';
+import { MAPS_APP_NAME, type MapsApp } from '@/domain/directions';
 
 export type Appearance = 'system' | 'light' | 'dark';
 
@@ -28,6 +29,8 @@ export interface Prefs {
   launches: number;
   /** Local date (YYYY-MM-DD) that "Mute today" applies to. */
   mutedDay: string | null;
+  /** The maps app Directions opens. Null: the phone's default (Apple Maps on iOS, Google Maps elsewhere). */
+  mapsApp: MapsApp | null;
 }
 
 export const defaultPrefs: Prefs = {
@@ -42,6 +45,7 @@ export const defaultPrefs: Prefs = {
   tipDismissed: false,
   launches: 0,
   mutedDay: null,
+  mapsApp: null,
 };
 
 const KEY = 'mavradar.prefs.v1';
@@ -54,6 +58,7 @@ export async function loadPrefs(): Promise<Prefs> {
     const { theme, themes, ...saved } = JSON.parse(raw) as Partial<Prefs> & { theme?: string };
     // A theme or style saved by another build may not exist in this one.
     const style = saved.style && saved.style in Styles ? saved.style : DefaultStyle;
+    const mapsApp = saved.mapsApp && saved.mapsApp in MAPS_APP_NAME ? saved.mapsApp : null;
     const picked = Object.entries({ signal: theme, ...themes }).filter(
       ([id, brand]) => id in Styles && typeof brand === 'string' && brand in BrandSchemes,
     );
@@ -61,6 +66,7 @@ export async function loadPrefs(): Promise<Prefs> {
       ...defaultPrefs,
       ...saved,
       style,
+      mapsApp,
       themes: Object.fromEntries(picked) as Prefs['themes'],
       alertTypes: { ...defaultPrefs.alertTypes, ...saved.alertTypes },
     };

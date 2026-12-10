@@ -1,4 +1,4 @@
-import type { AlertKind } from '@/domain/alerts';
+import type { AlertAction, AlertKind } from '@/domain/alerts';
 import type { Effective } from '@/domain/freshness';
 import type { Crossing } from '@/domain/types';
 
@@ -12,12 +12,14 @@ export async function deliverAlert(
   _clearedAfterMin?: number,
 ) {}
 
-export function onAlertTapped(_handler: (crossingId: string) => void): () => void {
+export async function registerAlertActions() {}
+
+export function onAlertTapped(_handler: (crossingId: string, action: AlertAction) => void): () => void {
   return () => {};
 }
 
 export async function openLastTapped(
-  _handler: (crossingId: string) => void,
+  _handler: (crossingId: string, action: AlertAction) => void,
 ): Promise<void> {
   // No-op on web.
 }

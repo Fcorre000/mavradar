@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { CheckIcon, PlusIcon, RouteIcon } from '@/components/icons';
@@ -10,14 +10,15 @@ import { T } from '@/components/text';
 import { pillRadius } from '@/constants/styles';
 import { HistoryColors } from '@/constants/theme';
 import { DISCLAIMER, sensorLine, type StatusCopy } from '@/domain/copy';
+import { chosenMapsApp, MAPS_APP_NAME } from '@/domain/directions';
 import type { Effective } from '@/domain/freshness';
 import { formatTime, startOfDay } from '@/domain/time';
 import type { BlockageEvent, Crossing, CrossingReading } from '@/domain/types';
 import { source } from '@/data';
 import { useSourceRead } from '@/hooks/use-source-read';
 import { useScheme, useStyle, useTheme } from '@/hooks/use-theme';
-import { DIRECTIONS_APP, openDirections, toggleFollow } from '@/state/actions';
-import { setUi } from '@/state/store';
+import { openDirections, toggleFollow } from '@/state/actions';
+import { setUi, useApp } from '@/state/store';
 
 const DAY = 86_400_000;
 const NO_WEEK: number[] = Array(7).fill(0);
@@ -32,6 +33,7 @@ export function CrossingSheet({ crossing, reading, e, copy, following, events, n
   const appStyle = useStyle();
   const scheme = useScheme();
   const keyPressed = useKeyPressed();
+  const mapsApp = useApp((s) => chosenMapsApp(s.prefs.mapsApp, Platform.OS));
   const today = startOfDay(now);
   // Same numbers as History and the Status card, from the source. Read again when a blockage
   // finishes (`events` is a new array only then) or the day turns over.
@@ -76,7 +78,7 @@ export function CrossingSheet({ crossing, reading, e, copy, following, events, n
       <View style={styles.section}>
         <Button
           label="Directions via West St underpass"
-          sublabel={`Opens ${DIRECTIONS_APP}`}
+          sublabel={`Opens ${MAPS_APP_NAME[mapsApp]}`}
           variant={e.state === 'clear' ? 'tonal' : 'filled'}
           icon={(c) => <RouteIcon color={c} />}
           onPress={openDirections}

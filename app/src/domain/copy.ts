@@ -155,7 +155,7 @@ export function sensorLine(copy: StatusCopy, e: Effective, reading: CrossingRead
 // ---------------------------------------------------------------- typical duration
 
 export interface TypicalCopy {
-  /** Bold part: "Usually about 5 min", "Longer than usual." */
+  /** Bold part: "Usually clears by 2:50 PM", "Longer than usual." */
   lead: string;
   rest: string;
   a11y: string;
@@ -177,9 +177,11 @@ export function typicalCopy(e: Effective, stats: Pick<HistoryStats, 'typicalMin'
   if (minutesBetween(e.since ?? now, now) > typicalMin) {
     return { lead: 'Longer than usual.', rest: `Typical: ${typical}`, a11y: `Longer than usual. ${kind} here typically last ${typical}.` };
   }
+  // Within the typical time: when it usually ends. An estimate, said as one, never a countdown.
+  const by = formatTime((e.since ?? now) + typicalMin * 60_000);
   return stopped
-    ? { lead: 'Stopped trains here:', rest: `about ${typical}`, a11y: `Stopped trains here usually last about ${typical}.` }
-    : { lead: `Usually about ${typical}`, rest: 'here', a11y: `Blockages here usually last about ${typical}.` };
+    ? { lead: `Stopped trains usually move by ${by}`, rest: `about ${typical} here`, a11y: `Stopped trains here usually last about ${typical}, so it may move by ${by}.` }
+    : { lead: `Usually clears by ${by}`, rest: `about ${typical} here`, a11y: `Blockages here usually last about ${typical}, so it may clear by ${by}.` };
 }
 
 // ---------------------------------------------------------------- sharing

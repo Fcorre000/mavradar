@@ -4,11 +4,12 @@ import { AppState as RNAppState, Appearance, Linking, Platform, Share } from 're
 import type { StyleId } from '@/constants/styles';
 import type { BrandScheme } from '@/constants/theme';
 import { demoEngine, source } from '@/data';
-import { initialAlertMemory, shouldDeliver, stepAlerts, type AlertType } from '@/domain/alerts';
+import { initialAlertMemory, shouldDeliver, stepAlerts, type AlertAction, type AlertType } from '@/domain/alerts';
 import { LAUNCH_CROSSING, crossingById, DETOUR } from '@/domain/crossings';
+import { chosenMapsApp, directionsUrl, MAPS_APP_NAME } from '@/domain/directions';
 import { effectiveState } from '@/domain/freshness';
 import type { Connection, ReportedState, SourceSnapshot } from '@/domain/types';
-import { deliverAlert, onAlertTapped, openLastTapped } from '@/lib/alert-delivery';
+import { deliverAlert, onAlertTapped, openLastTapped, registerAlertActions } from '@/lib/alert-delivery';
 import { getAlertPermission, registerDevice, requestAlertPermission } from '@/lib/push';
 import { loadStyleFonts } from '@/lib/style-fonts';
 import { withThemeTransition } from '@/lib/theme-transition';
@@ -58,9 +59,21 @@ export function startApp(onOpenCrossing: (crossingId: string) => void) {
   } else {
     source.subscribe(onSnapshot);
   }
-  onAlertTapped((crossingId) => {
-    openCrossingFromNotification(crossingId, onOpenCrossing);
-  });
+  registerAlertActions().catch(() => {});
+  onAlertTapped((crossingId, action) => answerAlert(crossingId, action, onOpenCrossing));
+}
+
+/** A tap on an alert: its Directions or Mute today button, or the alert itself (open the crossing). */
+function answerAlert(crossingId: string, action: AlertAction, onOpenCrossing: (crossingId: string) => void) {
+  if (action === 'directions') openDirections();
+  else if (action === 'mute') muteToday();
+  else openCrossingFromNotification(crossingId, onOpenCrossing);
+}
+
+/** No train alerts until tomorrow (service notices still come). Undo from the snackbar. */
+export function muteToday() {
+  setPrefs({ mutedDay: localDay(Date.now()) });
+  showSnack('Train alerts muted until tomorrow.', () => setPrefs({ mutedDay: null }));
 }
 
 function openCrossingFromNotification(
@@ -74,9 +87,7 @@ function openCrossingFromNotification(
 export async function handleColdStartNotification(
   onOpenCrossing: (crossingId: string) => void,
 ) {
-  await openLastTapped((crossingId) => {
-    openCrossingFromNotification(crossingId, onOpenCrossing);
-  });
+  await openLastTapped((crossingId, action) => answerAlert(crossingId, action, onOpenCrossing));
 }
 
 function onSnapshot(snapshot: SourceSnapshot) {
@@ -258,16 +269,10 @@ export function dismissPriming() {
 
 // ---------------------------------------------------------------- navigation helpers
 
-/** The maps app the detour button opens: Apple Maps on iOS, Google Maps everywhere else. */
-export const DIRECTIONS_APP = Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps';
-
+/** Opens driving directions to the detour in the maps app picked in Settings. */
 export function openDirections() {
-  const { latitude, longitude } = DETOUR;
-  const url =
-    Platform.OS === 'ios'
-      ? `https://maps.apple.com/?daddr=${latitude},${longitude}&dirflg=d`
-      : `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}&travelmode=driving`;
-  Linking.openURL(url).catch(() => showSnack("Couldn't open Maps."));
+  const app = chosenMapsApp(getState().prefs.mapsApp, Platform.OS);
+  Linking.openURL(directionsUrl(app, DETOUR.latitude, DETOUR.longitude)).catch(() => showSnack(`Couldn't open ${MAPS_APP_NAME[app]}.`));
 }
 
 /** Opens the phone's share sheet with the crossing's status text. */

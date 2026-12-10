@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { CrossingModel } from '@/components/crossing-model';
@@ -16,12 +16,14 @@ import { T } from '@/components/text';
 import { TodayTimeline } from '@/components/today-timeline';
 import { pillRadius } from '@/constants/styles';
 import { DISCLAIMER, sensorLine, shareText, statusCopy, typicalCopy } from '@/domain/copy';
+import { chosenMapsApp, MAPS_APP_NAME } from '@/domain/directions';
 import { crossingById } from '@/domain/crossings';
 import { effectiveState } from '@/domain/freshness';
 import { formatTime } from '@/domain/time';
+import { useAnnounceState } from '@/hooks/use-announce-state';
 import { useSourceRead } from '@/hooks/use-source-read';
 import { useScheme, useStyle, useTheme } from '@/hooks/use-theme';
-import { demo, DIRECTIONS_APP, dismissTip, openDirections, shareStatus, toggleFollow } from '@/state/actions';
+import { demo, dismissTip, openDirections, shareStatus, toggleFollow } from '@/state/actions';
 import { setUi, useApp } from '@/state/store';
 import { source } from '@/data';
 
@@ -35,6 +37,7 @@ export default function StatusScreen() {
   const snapshot = useApp((s) => s.snapshot);
   const crossingId = useApp((s) => s.ui.statusCrossingId);
   const following = useApp((s) => s.prefs.following);
+  const mapsApp = useApp((s) => chosenMapsApp(s.prefs.mapsApp, Platform.OS));
   const showTip = useApp((s) => s.demo.showTip || (s.prefs.launches >= 2 && !s.prefs.tipDismissed && s.prefsLoaded));
   const [switching, setSwitching] = useState(false);
   // Whether content runs under the pinned footer, so the footer can show its edge.
@@ -49,6 +52,7 @@ export default function StatusScreen() {
   const month = useSourceRead(() => source.getHistory(crossing.id, 30), [crossing.id, snapshot.events]);
   const last = useSourceRead(() => source.getLastBlockage(crossing.id), [crossing.id, snapshot.events]);
   const typical = typicalCopy(e, month, snapshot.now);
+  useAnnounceState(crossing.id, crossing.name, e.state);
   const events = snapshot.events.filter((ev) => ev.crossingId === crossing.id);
   const lastText =
     last === undefined ? '…' : last ? `${formatTime(last.start)} · ${last.durationMin} min · ${last.stopped ? 'stopped' : 'moving'}` : 'None recorded yet';
@@ -138,7 +142,7 @@ export default function StatusScreen() {
         ]}>
         <Button
           label="Directions via West St underpass"
-          sublabel={`Opens ${DIRECTIONS_APP}`}
+          sublabel={`Opens ${MAPS_APP_NAME[mapsApp]}`}
           variant={e.state === 'clear' ? 'tonal' : 'filled'}
           icon={(c) => <RouteIcon color={c} />}
           onPress={openDirections}
