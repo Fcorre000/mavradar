@@ -1,9 +1,8 @@
-import { useIsFocused } from 'expo-router';
 import { memo, useEffect, useState } from 'react';
-import { Animated, AppState, Platform, StyleSheet, View } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import { Animated, StyleSheet, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Line, Pattern, Polygon, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 
+import { useAlternating, useMotionAllowed } from '@/components/scene-motion';
 import { plateShadow } from '@/constants/styles';
 import type { CrossingState } from '@/constants/theme';
 import { useScheme, useStyle } from '@/hooks/use-theme';
@@ -63,11 +62,8 @@ const PITCH = 0.39;
 const LOOP = PITCH * 3;
 /** Slow enough to read as a train rolling through, not a busy animation. */
 const LOOP_MS = 9600;
-/** A crossing signal's lamps alternate about once a second (each lit for about half a second). */
-const FLASH_MS = 1100;
-/** Frame step while the train rolls (about 15 frames a second; it moves under 2 dp a step), and how long each lamp stays lit. */
+/** Frame step while the train rolls (about 15 frames a second; it moves under 2 dp a step). */
 const ROLL_STEP_MS = 66;
-const FLASH_STEP_MS = FLASH_MS / 2;
 
 /** A point on the board in view units: u runs to the lower right, v to the lower left, h is height. */
 function pt(u: number, v: number, h = 0): [number, number] {
@@ -102,15 +98,12 @@ const LABEL: Record<CrossingState, string> = {
 export function CrossingModel({ state }: { state: CrossingState }) {
   const scheme = useScheme();
   const appStyle = useStyle();
-  const reduceMotion = useReducedMotion();
-  const focused = useIsFocused();
-  const appActive = useAppActive();
+  const motion = useMotionAllowed();
   const c: Scenery = state === 'unknown' ? NO_DATA[scheme] : SCENERY[scheme];
   const [width, setWidth] = useState(0);
   const trainNear = state === 'blocked' || state === 'stopped' || state === 'approaching';
   const known = state !== 'unknown';
   const lampsLit = trainNear && known;
-  const motion = focused && appActive && !reduceMotion;
 
   const height = Math.min((width * H) / W, MAX_HEIGHT);
   const layer = { width, height, viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'xMidYMid slice' } as const;
@@ -147,16 +140,6 @@ export function CrossingModel({ state }: { state: CrossingState }) {
 }
 
 type Layer = { width: number; height: number; viewBox: string; preserveAspectRatio: 'xMidYMid slice' };
-
-/** Whether the app is in the foreground; motion pauses otherwise. */
-function useAppActive() {
-  const [active, setActive] = useState(AppState.currentState === 'active');
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (next) => setActive(next === 'active'));
-    return () => sub.remove();
-  }, []);
-  return active;
-}
 
 /** The static scenery: board, roads, track and the far signal and gate. Drawn once per state. */
 const Board = memo(function Board({ c, scheme, gatesDown, known, layer }: { c: Scenery; scheme: 'light' | 'dark'; gatesDown: boolean; known: boolean; layer: Layer }) {
@@ -264,22 +247,12 @@ const LAMP_SETS = [
     [238, 90],
   ],
 ] as const;
-const NATIVE_DRIVER = Platform.OS !== 'web';
-
 /**
  * The lit lamps as two layers whose opacity alternates on the native animation driver, so flashing
  * costs no re-render. Without motion both layers stay lit.
  */
 function Lamps({ flashing, layer }: { flashing: boolean; layer: Layer }) {
-  const [turn] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (!flashing) return;
-    const blink = (to: number) => Animated.timing(turn, { toValue: to, duration: 0, useNativeDriver: NATIVE_DRIVER });
-    const loop = Animated.loop(Animated.sequence([blink(1), Animated.delay(FLASH_STEP_MS), blink(0), Animated.delay(FLASH_STEP_MS)]));
-    loop.start();
-    return () => loop.stop();
-  }, [flashing, turn]);
-  const opacities = flashing ? [turn, turn.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })] : [1, 1];
+  const opacities = useAlternating(flashing);
   return (
     <>
       {LAMP_SETS.map((set, i) => (

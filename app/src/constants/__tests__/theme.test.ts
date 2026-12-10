@@ -1,7 +1,7 @@
-import { styleFor, Styles, type StyleId } from '../styles';
+import { paletteForStyle, Styles, type StyleId } from '../styles';
 import { BrandSchemes, type BrandScheme } from '../theme';
 
-// Every color theme, and every style that brings its own colors, must stay readable and must never
+// Every color theme in every style, and every style's own colors, must stay readable and must never
 // look like a crossing state.
 
 function luminance(hex: string) {
@@ -39,13 +39,12 @@ const TEXT = 4.5; // WCAG AA, body text
 const UI = 3; // WCAG AA, UI parts such as switch tracks and filled buttons
 
 const modes = ['light', 'dark'] as const;
-const cases = [
-  ...(Object.keys(BrandSchemes) as BrandScheme[]).flatMap((brand) => modes.map((mode) => [`${BrandSchemes[brand].name} ${mode}`, BrandSchemes[brand][mode]] as const)),
-  ...(Object.keys(Styles) as StyleId[]).flatMap((id) => {
-    const { palettes } = styleFor(id);
-    return palettes ? modes.map((mode) => [`${Styles[id].name} style ${mode}`, palettes[mode]] as const) : [];
-  }),
-];
+const choices: (BrandScheme | undefined)[] = [undefined, ...(Object.keys(BrandSchemes) as BrandScheme[])];
+const cases = (Object.keys(Styles) as StyleId[]).flatMap((id) =>
+  choices.flatMap((brand) =>
+    modes.map((mode) => [`${Styles[id].name}, ${brand ? BrandSchemes[brand].name : 'own colors'}, ${mode}`, paletteForStyle(id, brand, mode)] as const),
+  ),
+);
 
 describe.each(cases)('%s', (_name, p) => {
   test.each([

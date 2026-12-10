@@ -2,6 +2,7 @@ import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { AppState as RNAppState, Appearance, Linking, Platform, Share } from 'react-native';
 
 import type { StyleId } from '@/constants/styles';
+import type { BrandScheme } from '@/constants/theme';
 import { demoEngine, source } from '@/data';
 import { initialAlertMemory, shouldDeliver, stepAlerts, type AlertType } from '@/domain/alerts';
 import { LAUNCH_CROSSING, crossingById, DETOUR } from '@/domain/crossings';
@@ -100,11 +101,11 @@ function onSnapshot(snapshot: SourceSnapshot) {
 // ---------------------------------------------------------------- preferences
 
 export function setPrefs(patch: Partial<Prefs>) {
-  const { theme, style, ...rest } = patch;
+  const { themes, style, ...rest } = patch;
   savePrefs({ ...getState().prefs, ...patch });
   setState((s) => ({ prefs: { ...s.prefs, ...rest } }));
   // A new color theme or style switches under the cross-fade, so everything changes together.
-  if (theme || style) withThemeTransition(() => setState((s) => ({ prefs: { ...s.prefs, ...(theme && { theme }), ...(style && { style }) } })));
+  if (themes || style) withThemeTransition(() => setState((s) => ({ prefs: { ...s.prefs, ...(themes && { themes }), ...(style && { style }) } })));
   const { appearance } = patch;
   if (appearance) withThemeTransition(() => applyAppearance(appearance));
   const shouldSync = 
@@ -116,6 +117,15 @@ export function setPrefs(patch: Partial<Prefs>) {
   if (shouldSync && getState().permission === 'granted') {
     syncDevice();
 }
+}
+
+/** The color theme for the current style. Undefined goes back to the style's own colors. */
+export function setTheme(theme: BrandScheme | undefined) {
+  const { style, themes } = getState().prefs;
+  const next = { ...themes };
+  if (theme) next[style] = theme;
+  else delete next[style];
+  setPrefs({ themes: next });
 }
 
 /** Switches style once its fonts are in, so text never shows in a fallback face. */

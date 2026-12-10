@@ -38,9 +38,10 @@ Transit Navy was chosen on 2026-09-27: deep navy on warm paper, like transit way
 
 People can pick a color theme. Transit Navy is the default; the others are the brand candidates that were kept: Graphite, Cobalt, Prairie Slate and Railtie (`brandCandidates` in `tokens.json`, `BrandSchemes` in `app/src/constants/theme.ts`). The design canvas has them on its "Color themes (Settings)" page.
 
-- Appearance has two settings: **Mode** (System, Light, Dark) and **Color theme** (five swatches, in that order). Each swatch shows its theme's background with its primary inside, in the current mode. The chosen one has a ring and a check, and its name shows below ("Transit Navy (default)"). A line under it says status colors stay the same in every theme.
+- Appearance has three settings: **Mode** (System, Light, Dark), **Style**, and **Color theme**. Every style offers the five themes. Clarity, Civic and Model Crossing also offer their own colors, first and as their default ("Clarity (default)"); Signal's default is Transit Navy. Each style remembers its own pick. Each swatch shows the theme as the current style draws it, its background with its primary inside, in the current mode. The chosen one has a ring and a check, and its name shows below. Six swatches wrap onto a second line on narrow phones. A line under them says each style remembers its theme and status colors stay the same in every theme.
+- The style decides how a theme's colors are laid out (`paletteForStyle` in `styles.ts`). Clarity and Model Crossing put white rows and plates on a darker page in light mode, the reverse of the themes, so there a theme's page and row colors swap; their sheets follow whichever of the two the style's own sheets use. Dark mode already has lighter rows on a darker page, so nothing swaps there.
 - A theme only swaps the palette. Every component reads colors through `useTheme()`; no component sets its own hex value. That is what keeps dark mode and every theme correct together.
-- A new theme must pass `app/src/constants/__tests__/theme.test.ts`, in light and dark:
+- A new theme must pass `app/src/constants/__tests__/theme.test.ts` in every style, in light and dark:
   - 4.5:1 for every text pair (text and secondary text on background, surfaces, sheet and selected; button labels; links; snackbar).
   - 3:1 for filled buttons and switch tracks against the background and sheet.
   - No brand surface or primary in a status hue: red, orange or amber (Blocked, Stopped, Approaching), teal-green (Clear) or purple, unless it is a near-neutral tint (chroma under 0.2). Orange and amber backgrounds are out for this reason; they read as Approaching.
@@ -52,11 +53,16 @@ A color theme only swaps colors. A style changes how the whole app is drawn: typ
 
 | Style | Source | Type | Shape and color | Signature move |
 |---|---|---|---|---|
-| Signal | the approved v2 design | Atkinson Hyperlegible Next | soft corners, five color themes | calm by default |
+| Signal | the approved v2 design | Atkinson Hyperlegible Next | soft corners, Transit Navy by default | calm by default |
 | Clarity | Apple's design language | the system font (SF Pro, Roboto) | grouped inset rows on gray, pill buttons, one blue tint | large titles: Status puts its actions on a row above the crossing name |
 | Civic | IBM's Carbon | IBM Plex Sans, light headings, semibold state word | square corners, IBM blue | a 2 dp blue rule under the chosen segment or chip; button icons at the trailing end |
 | Model Crossing | model railroad layouts | Overpass | warm table ground, plates on soft shadows, raised buttons on a darker base edge | a model of the crossing above the status card, and the map tilted 38 degrees like a tabletop |
 
+- **The train scene** (`CrossingScene`, Signal, Clarity and Civic): the crossing from the side, above the status card (canvas page "Train animations (per style)"). Road, ballast and ties, a crossbuck mast each side of the road with two lamps and a red-and-white gate arm with a dark edge, and the same freight cars and locomotive as the model. The state, in every style:
+  - Clear: gates up, lamps dark, empty track. Approaching: gates down, lamps take turns about once a second, and the locomotive rolls in and stops short of the road. Blocked: the cars roll through (one loop every 9.6 s). Stopped: the cars stand across the road. Unknown: gray, with no train, gate arms or lit lamps.
+  - Each style draws it as sharp as itself (`trainScene` in `styles.ts`). Signal: soft corners and warm scenery. Clarity: 1.5 dp corners, a hairline around each car, cool system grays, and a caption row under a hairline ("Train on the crossing · Moving"). Civic: square corners, wheels, lamps and headlight, IBM grays, motion a car length at a time, a header ("Cooper St · main track", "Gates down"), a footer line, and a 2 dp rule in the theme's primary under the occupied track.
+  - Motion runs only while Status is on screen and the app is open, and never with reduced motion (then the lamps stay lit). The train moves by a native transform and the lamps by native opacity, so motion never redraws the scene.
+  - With the scene (or the model) above it, the Blocked and Stopped status cards size to their content.
 - **The crossing model** (`CrossingModel`): Cooper St as a lit tabletop model railroad, with the West St underpass in the action blue, ballast and ties on the track, flocked grass, crossbuck masts with two red lamps, gate arms, and a lamp lighting the board from the upper left so everything casts a shadow. Freight cars (boxcars on trucks, with doors, ribs and roof walks, in oxide, brown and gray) and a locomotive (cab windows, stripe, lit headlight) carry the state:
   - Blocked: the gates are down, the lamps take turns about once a second, and the cars roll slowly through the crossing (one loop every 9.6 s).
   - Stopped: the same, but the cars stand still.

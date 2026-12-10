@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { CrossingModel } from '@/components/crossing-model';
+import { CrossingScene } from '@/components/crossing-scene';
 import { Keycap, useKeyPressed } from '@/components/keycap';
 import { ClockIcon, CloseIcon, Dot, RouteIcon, ShareIcon } from '@/components/icons';
 import { DemoBadge, Header, Screen, useBottomInset, useLargeText } from '@/components/layout';
@@ -91,7 +92,7 @@ export default function StatusScreen() {
         }}
         onContentSizeChange={(_, content) => setScrollBox((b) => ({ ...b, content }))}
         contentContainerStyle={[styles.content, { paddingHorizontal: appStyle.space.screen, gap: appStyle.space.section }]}>
-        {appStyle.crossingModel ? <CrossingModel state={e.state} /> : null}
+        {appStyle.crossingModel ? <CrossingModel state={e.state} /> : <CrossingScene state={e.state} name={crossing.name} />}
         <StatusCard e={e} copy={copy} typical={typical} onRetry={demo.retry} />
         <T>{copy.explanation}</T>
 

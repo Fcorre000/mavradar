@@ -90,7 +90,7 @@ export const BrandSchemes = {
   prairieSlate: {
     name: 'Prairie Slate',
     light: {
-      text: '#1C2227', textSecondary: '#525A61', background: '#F7F5F0', backgroundElement: '#EFECE5', backgroundSelected: '#DDE3E7',
+      text: '#1C2227', textSecondary: '#525A61', background: '#F7F5F0', backgroundElement: '#F3F0E9', backgroundSelected: '#DDE3E7',
       divider: '#E2DED5', outline: '#C6C1B6', tonal: '#E8ECEE', track: '#E7E3DB', sheet: '#FFFDF9', sheetHandle: '#C6C1B6',
       primary: '#3B5163', onPrimary: '#FFFFFF', link: '#3B5163', sensorOk: '#007A6E',
       snackbarBackground: '#27323B', snackbarText: '#EEF0F1', snackbarAction: '#B7C8D6',
@@ -105,7 +105,7 @@ export const BrandSchemes = {
   railtie: {
     name: 'Railtie',
     light: {
-      text: '#231B15', textSecondary: '#5A5048', background: '#FAF7F2', backgroundElement: '#F2EDE5', backgroundSelected: '#E8DDD0',
+      text: '#231B15', textSecondary: '#5A5048', background: '#FAF7F2', backgroundElement: '#F5F0E8', backgroundSelected: '#E8DDD0',
       divider: '#E6DFD4', outline: '#CBC1B3', tonal: '#F0E8DE', track: '#EAE3D8', sheet: '#FFFDF9', sheetHandle: '#CBC1B3',
       primary: '#4A3528', onPrimary: '#FFFFFF', link: '#4A3528', sensorOk: '#007A6E',
       snackbarBackground: '#33271E', snackbarText: '#F4EEE7', snackbarAction: '#E2CDB5',

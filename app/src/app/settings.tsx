@@ -22,7 +22,7 @@ import { effectiveState } from '@/domain/freshness';
 import { formatAgo } from '@/domain/time';
 import type { Connection, ReportedState } from '@/domain/types';
 import { useStyle, useTheme } from '@/hooks/use-theme';
-import { demo, setAlertType, setPrefs, setStyle, showSnack } from '@/state/actions';
+import { demo, setAlertType, setPrefs, setStyle, setTheme, showSnack } from '@/state/actions';
 import { setUi, useApp } from '@/state/store';
 
 const COMMUTE = [
@@ -154,16 +154,13 @@ export default function SettingsScreen() {
               </View>
             </View>
           ) : null}
-          {/* Color themes belong to Signal; the other styles bring their own colors. */}
-          {appStyle.palettes ? null : (
-            <View style={styles.block}>
-              <T>Color theme</T>
-              <ThemePicker value={prefs.theme} onChange={(v) => setPrefs({ theme: v })} />
-              <T v="secondary" color={theme.textSecondary}>
-                Crossing status colors stay the same in every theme.
-              </T>
-            </View>
-          )}
+          <View style={styles.block}>
+            <T>Color theme</T>
+            <ThemePicker styleId={prefs.style} value={prefs.themes[prefs.style]} onChange={setTheme} />
+            <T v="secondary" color={theme.textSecondary}>
+              Each style remembers its own theme. Crossing status colors stay the same in every theme.
+            </T>
+          </View>
         </Section>
 
         <Section title="About">
