@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { useState } from 'react';
-import { Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/button';
@@ -18,17 +18,20 @@ import { source } from '@/data';
 import type { AlertType } from '@/domain/alerts';
 import { DISCLAIMER } from '@/domain/copy';
 import { crossingById, LAUNCH_CROSSING } from '@/domain/crossings';
+import { chosenMapsApp, MAPS_APP_NAME, mapsAppsFor } from '@/domain/directions';
 import { effectiveState } from '@/domain/freshness';
 import { formatAgo } from '@/domain/time';
 import type { Connection, ReportedState } from '@/domain/types';
 import { useStyle, useTheme } from '@/hooks/use-theme';
-import { demo, setAlertType, setPrefs, setStyle, setTheme, showSnack } from '@/state/actions';
+import { demo, muteToday, setAlertType, setPrefs, setStyle, setTheme, showSnack } from '@/state/actions';
+import { localDay } from '@/state/prefs';
 import { setUi, useApp } from '@/state/store';
 
 const COMMUTE = [
   { value: 0 as const, label: 'All day', sub: 'Alerts any time' },
   { value: 1 as const, label: 'Weekdays 7 to 9 AM, 4 to 7 PM', sub: 'Only while you usually drive' },
 ];
+const MAPS = mapsAppsFor(Platform.OS).map((value, i) => ({ value, label: MAPS_APP_NAME[value], sub: i === 0 ? 'The phone default' : undefined }));
 const QUIET = [
   { value: 0 as const, label: 'Off' },
   { value: 1 as const, label: '10 PM to 6 AM', sub: 'No alerts overnight' },
@@ -40,9 +43,12 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const bottomInset = useBottomInset();
   const prefs = useApp((s) => s.prefs);
+  // On the app's clock, so the switch turns itself off at midnight.
+  const mutedToday = useApp((s) => s.prefs.mutedDay === localDay(s.snapshot.now));
+  const mapsApp = chosenMapsApp(prefs.mapsApp, Platform.OS);
   const permission = useApp((s) => s.permission);
   const cardFor = useApp((s) => s.ui.settingsCardFor);
-  const [sheet, setSheet] = useState<null | 'commute' | 'quiet' | 'how' | 'sensors'>(null);
+  const [sheet, setSheet] = useState<null | 'commute' | 'quiet' | 'maps' | 'how' | 'sensors'>(null);
 
   const granted = permission === 'granted';
   const statusLine = granted
@@ -116,8 +122,23 @@ export default function SettingsScreen() {
             </T>
           </View>
           <RowGroup>
+            <SwitchRow
+              label="Mute today"
+              description="No train alerts until tomorrow"
+              value={mutedToday}
+              onChange={(on) => (on ? muteToday() : setPrefs({ mutedDay: null }))}
+              last
+            />
+          </RowGroup>
+          <RowGroup>
             <NavRow label="Commute windows" description="Only alert at set times, like weekdays 7 to 9 AM" value={prefs.commute ? 'Set' : 'All day'} onPress={() => setSheet('commute')} />
             <NavRow label="Quiet hours" description="No alerts overnight or while you sleep" value={prefs.quiet ? 'On' : 'Off'} onPress={() => setSheet('quiet')} />
+          </RowGroup>
+        </Section>
+
+        <Section title="Directions">
+          <RowGroup>
+            <NavRow label="Directions app" description="Where Directions via West St opens" value={MAPS_APP_NAME[mapsApp]} onPress={() => setSheet('maps')} />
           </RowGroup>
         </Section>
 
@@ -185,6 +206,7 @@ export default function SettingsScreen() {
         {source.kind === 'demo' ? <DemoControls /> : null}
       </ScrollView>
 
+      <ChoiceSheet visible={sheet === 'maps'} title="Directions app" options={MAPS} value={mapsApp} onPick={(v) => setPrefs({ mapsApp: v })} onClose={() => setSheet(null)} />
       <ChoiceSheet visible={sheet === 'commute'} title="Commute windows" options={COMMUTE} value={prefs.commute} onPick={(v) => setPrefs({ commute: v })} onClose={() => setSheet(null)} />
       <ChoiceSheet visible={sheet === 'quiet'} title="Quiet hours" options={QUIET} value={prefs.quiet} onPick={(v) => setPrefs({ quiet: v })} onClose={() => setSheet(null)} />
       <SheetModal visible={sheet === 'how'} title="How detection works" onClose={() => setSheet(null)} doneLabel="Done">

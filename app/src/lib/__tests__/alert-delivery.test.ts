@@ -4,6 +4,7 @@ import * as Notifications from 'expo-notifications';
 import {
   onAlertTapped,
   openLastTapped,
+  registerAlertActions,
 } from '../alert-delivery';
 
 // Mock Expo Notifications so no actual notification is sent.
@@ -11,6 +12,7 @@ jest.mock('expo-notifications', () => ({
   addNotificationResponseReceivedListener: jest.fn(),
   getLastNotificationResponseAsync: jest.fn(),
   clearLastNotificationResponseAsync: jest.fn(),
+  setNotificationCategoryAsync: jest.fn(),
 }));
 
 // Avoid running the real push initialization.
@@ -76,7 +78,7 @@ describe('A6 notification response handling', () => {
     // Both paths received the notification,
     // but navigation should happen only once.
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith('794980D');
+    expect(navigate).toHaveBeenCalledWith('794980D', 'open');
 
     // Verify the consumed startup response is cleared.
     expect(
@@ -86,5 +88,41 @@ describe('A6 notification response handling', () => {
     unsubscribe();
 
     expect(removeListener).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('alert buttons', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('registers Directions and Mute today for Blocked, Directions for Stopped, both opening the app', async () => {
+    await registerAlertActions();
+
+    const calls = jest.mocked(Notifications.setNotificationCategoryAsync).mock.calls;
+    expect(calls.map(([kind, actions]) => [kind, actions.map((a) => a.identifier)])).toEqual([
+      ['blocked', ['directions', 'mute']],
+      ['stopped', ['directions']],
+    ]);
+    expect(calls.flatMap(([, actions]) => actions).every((a) => a.options?.opensAppToForeground)).toBe(true);
+  });
+
+  it("passes a button's action to the handler", () => {
+    let listener: ((r: Notifications.NotificationResponse) => void) | undefined;
+    jest.mocked(Notifications.addNotificationResponseReceivedListener).mockImplementation((cb) => {
+      listener = cb;
+      return { remove: jest.fn() } as Notifications.EventSubscription;
+    });
+    const handler = jest.fn();
+    onAlertTapped(handler);
+    const tap = (identifier: string, actionIdentifier: string) =>
+      listener!({ actionIdentifier, notification: { request: { identifier, content: { data: { crossingId: '794980D', kind: 'blocked' } } } } } as unknown as Notifications.NotificationResponse);
+
+    tap('n1', 'directions');
+    tap('n2', 'mute');
+
+    expect(handler.mock.calls).toEqual([
+      ['794980D', 'directions'],
+      ['794980D', 'mute'],
+    ]);
   });
 });

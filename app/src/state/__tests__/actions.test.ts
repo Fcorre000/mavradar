@@ -1,5 +1,5 @@
 
-import { setTheme, startApp, toggleFollow } from '../actions';
+import { muteToday, setTheme, startApp, toggleFollow } from '../actions';
 import { source } from '@/data';
 import { stepAlerts, shouldDeliver } from '@/domain/alerts';
 import { deliverAlert } from '@/lib/alert-delivery';
@@ -62,6 +62,7 @@ jest.mock('@/domain/freshness', () => ({
 jest.mock('@/lib/alert-delivery', () => ({
   deliverAlert: jest.fn(() => Promise.resolve()),
   onAlertTapped: jest.fn(),
+  registerAlertActions: jest.fn(() => Promise.resolve()),
 }));
 
 jest.mock('@/lib/push', () => ({
@@ -223,5 +224,19 @@ describe('setTheme', () => {
     setTheme(undefined);
 
     expect(jest.mocked(savePrefs).mock.calls[0][0].themes).toEqual({ signal: 'cobalt' });
+  });
+});
+
+
+describe('muteToday', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test('mutes train alerts for the local day and offers an undo', () => {
+    jest.mocked(getState).mockReturnValue({ prefs: { mutedDay: null }, permission: 'denied' } as unknown as AppState);
+
+    muteToday();
+
+    expect(jest.mocked(savePrefs).mock.calls[0][0].mutedDay).toBe('2026-10-31'); // localDay is mocked
+    expect(jest.mocked(setUi)).toHaveBeenCalledWith(expect.objectContaining({ snack: expect.objectContaining({ text: 'Train alerts muted until tomorrow.', undo: expect.any(Function) }) }));
   });
 });

@@ -8,6 +8,23 @@ export type AlertKind = 'blocked' | 'stopped' | 'cleared' | 'sensorOffline';
 export type AlertType = 'blocked' | 'stopped' | 'cleared' | 'approaching';
 export type PermissionState = 'undetermined' | 'granted' | 'denied';
 
+/** What a tap on an alert does: open the crossing, open directions, or mute train alerts for today. */
+export type AlertAction = 'open' | 'directions' | 'mute';
+
+/** The buttons under each alert (SPECS, Notifications): Blocked gets both, Stopped gets Directions. */
+export const ALERT_BUTTONS: Partial<Record<AlertKind, { action: Exclude<AlertAction, 'open'>; title: string }[]>> = {
+  blocked: [
+    { action: 'directions', title: 'Directions via West St' },
+    { action: 'mute', title: 'Mute today' },
+  ],
+  stopped: [{ action: 'directions', title: 'Directions via West St' }],
+};
+
+/** The action behind a notification response: a button's id, or anything else (the body) opens the crossing. */
+export function alertActionFor(actionIdentifier: string): AlertAction {
+  return actionIdentifier === 'directions' || actionIdentifier === 'mute' ? actionIdentifier : 'open';
+}
+
 /** Minutes a sensor must be quiet before followers get a "status unknown" note. */
 export const SENSOR_OFFLINE_NOTICE_MIN = 10;
 

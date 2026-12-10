@@ -2,6 +2,7 @@
 import { SERVICE_STATUS_CHANNEL, TRAIN_ALERTS_CHANNEL } from '@/lib/channels';
 
 import { channelFor, initialAlertMemory, shouldDeliver, stepAlerts, type AlertMemory } from '../alerts';
+import { alertActionFor } from '../alerts';
 import type { Effective } from '../freshness';
 import type { CrossingState } from '../types';
 
@@ -144,4 +145,11 @@ describe('channelFor', () => {
     expect(channelFor('blocked', 'live')).toBe(TRAIN_ALERTS_CHANNEL);
     expect(channelFor('sensorOffline', 'live')).toBe(SERVICE_STATUS_CHANNEL);
   });
+});
+
+
+test('a button tap means its action; the alert body, or anything else, opens the crossing', () => {
+  expect(alertActionFor('directions')).toBe('directions');
+  expect(alertActionFor('mute')).toBe('mute');
+  expect(alertActionFor('expo.modules.notifications.actions.DEFAULT')).toBe('open');
 });

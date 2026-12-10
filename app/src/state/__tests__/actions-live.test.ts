@@ -9,7 +9,7 @@ import { startApp } from '../actions';
 jest.mock('firebase/auth', () => ({ onAuthStateChanged: jest.fn(), signInAnonymously: jest.fn() }));
 jest.mock('@/lib/firebase', () => ({ auth: { currentUser: null, authStateReady: jest.fn().mockResolvedValue(undefined) } }));
 jest.mock('@/data', () => ({ source: { kind: 'live', subscribe: jest.fn() }, demoEngine: { controls: jest.fn(() => ({})) } }));
-jest.mock('@/lib/alert-delivery', () => ({ deliverAlert: jest.fn(), onAlertTapped: jest.fn() }));
+jest.mock('@/lib/alert-delivery', () => ({ deliverAlert: jest.fn(), onAlertTapped: jest.fn(), registerAlertActions: jest.fn(() => Promise.resolve()) }));
 jest.mock('@/lib/push', () => ({ getAlertPermission: jest.fn(() => new Promise(() => {})), registerDevice: jest.fn(), requestAlertPermission: jest.fn() }));
 jest.mock('@/lib/style-fonts', () => ({ loadStyleFonts: jest.fn() }));
 jest.mock('@/lib/theme-transition', () => ({ withThemeTransition: jest.fn() }));

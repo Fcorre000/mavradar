@@ -71,9 +71,11 @@ describe('typicalCopy', () => {
   const month = (events: BlockageEvent[]) => blockageStats(events, LAUNCH_CROSSING.id, NOW, 30);
   const blocked = (m: number): Effective => ({ ...base, state: 'blocked', since: NOW - m * MIN });
 
-  it('shows the typical time while the blockage is within it', () => {
-    expect(typicalCopy(blocked(3), month(moving), NOW)).toMatchObject({ lead: 'Usually about 5 min', rest: 'here' });
-    expect(typicalCopy(blocked(5), month(moving), NOW)?.lead).toBe('Usually about 5 min');
+  it('says when it usually clears while the blockage is within the typical time', () => {
+    // Started 2:45 PM, typically 5 min: usually clears by 2:50 PM.
+    expect(typicalCopy(blocked(3), month(moving), NOW)).toMatchObject({ lead: 'Usually clears by 2:50 PM', rest: 'about 5 min here' });
+    expect(typicalCopy(blocked(3), month(moving), NOW)?.a11y).toBe('Blockages here usually last about 5 min, so it may clear by 2:50 PM.');
+    expect(typicalCopy(blocked(5), month(moving), NOW)?.lead).toBe('Usually clears by 2:48 PM');
   });
 
   it('says "longer than usual" once past it, never counting down', () => {
@@ -82,13 +84,13 @@ describe('typicalCopy', () => {
 
   it('compares stopped trains with stopped trains only', () => {
     const e: Effective = { ...base, state: 'stopped', since: NOW - 12 * MIN };
-    expect(typicalCopy(e, month([...moving, ...stoppedRuns]), NOW)).toMatchObject({ lead: 'Stopped trains here:', rest: 'about 25 min' });
+    expect(typicalCopy(e, month([...moving, ...stoppedRuns]), NOW)).toMatchObject({ lead: 'Stopped trains usually move by 3:01 PM', rest: 'about 25 min here' });
     expect(typicalCopy(e, month(moving), NOW)).toBeNull();
   });
 
   it('uses every blockage for Blocked, the same typical time History shows', () => {
     // 11 blockages: six moving (median 5) and five stopped (12 to 40) give an overall median of 8.
-    expect(typicalCopy(blocked(3), month([...moving, ...stoppedRuns]), NOW)).toMatchObject({ lead: 'Usually about 8 min' });
+    expect(typicalCopy(blocked(3), month([...moving, ...stoppedRuns]), NOW)).toMatchObject({ lead: 'Usually clears by 2:53 PM', rest: 'about 8 min here' });
   });
 
   it('stays hidden until the stats have loaded', () => {
