@@ -29,7 +29,7 @@ import { Overpass_800ExtraBold } from '@expo-google-fonts/overpass/800ExtraBold'
 import type { FontSource } from 'expo-font';
 import type { TextStyle } from 'react-native';
 
-import { BrandFont, DefaultBrand, Layout, paletteFor, Radius, Size, TypeScale, type BrandScheme, type Palette } from './theme';
+import { BrandFont, BrandSchemes, DefaultBrand, Layout, paletteFor, Radius, Size, ThemeOrder, TypeScale, type BrandScheme, type Palette } from './theme';
 
 export type FontWeightToken = 300 | 400 | 500 | 600 | 700 | 800;
 export type TextVariant = keyof typeof TypeScale;
@@ -233,7 +233,7 @@ export const Styles = {
     tabs: { surface: 'backgroundElement', indicator: true, tint: 'text', rule: false },
   },
 
-  /** From Apple's design language: system font, grouped inset lists, large titles, pill buttons. */
+  /** From Apple's design language: system font, grouped inset lists, large titles, rounded-rectangle buttons. */
   clarity: {
     name: 'Clarity',
     description: 'Clean and familiar, with grouped lists and large titles.',
@@ -269,7 +269,8 @@ export const Styles = {
         snackbarBackground: '#F5F5F7', snackbarText: '#1D1D1F', snackbarAction: '#0066CC',
       },
     },
-    radius: { card: 22, button: 999, sheet: 26, chip: 999, segmented: 9, snackbar: 14, panel: 14, notification: 22, group: 12, timeline: 6, pill: 999 },
+    // Buttons: Apple's rounded rectangle (continuous corners, set in Button), not a full capsule.
+    radius: { card: 22, button: 14, sheet: 26, chip: 999, segmented: 9, snackbar: 14, panel: 14, notification: 22, group: 12, timeline: 6, pill: 999 },
     space: { screen: 16, card: 20, section: 20 },
     size: { button: 50, buttonCompact: 48, row: 48, rowTall: 60, header: 52 },
     // The train scene above already carries the alarm, so Blocked and Stopped size to content.
@@ -448,7 +449,8 @@ export function styleFor(id: StyleId): AppStyle {
  */
 export function paletteForStyle(id: StyleId, brand: BrandScheme | undefined, scheme: 'light' | 'dark'): Palette {
   const own = styleFor(id).palettes?.[scheme];
-  if (!brand) return own ?? paletteFor(DefaultBrand, scheme);
+  // A theme the style no longer offers (saved before it was left out) falls back to the style's own.
+  if (!brand || !themesFor(id).includes(brand)) return own ?? paletteFor(DefaultBrand, scheme);
   const theme = paletteFor(brand, scheme);
   if (!own) return theme;
   const rowsLighter = (p: Palette) => luminance(p.backgroundElement) > luminance(p.background);
@@ -457,6 +459,21 @@ export function paletteForStyle(id: StyleId, brand: BrandScheme | undefined, sch
   const rows = swap ? theme.background : theme.backgroundElement;
   const sheet = own.sheet === own.background ? page : own.sheet === own.backgroundElement ? rows : theme.sheet;
   return { ...theme, background: page, backgroundElement: rows, sheet };
+}
+
+/**
+ * The color themes a style offers: all five, less any whose button color looks like the style's own
+ * default, so the lineup never shows the same color twice (Cobalt next to Clarity's, Civic's and
+ * Model Crossing's blue). Signal has no colors of its own, so it offers all five.
+ */
+export function themesFor(id: StyleId): BrandScheme[] {
+  const own = styleFor(id).palettes?.light.primary;
+  return own ? ThemeOrder.filter((brand) => rgbDistance(BrandSchemes[brand].light.primary, own) > 70) : ThemeOrder;
+}
+
+/** Straight-line distance between two #RRGGBB colors, 0 (same) to about 441. */
+function rgbDistance(a: string, b: string) {
+  return Math.hypot(...[1, 3, 5].map((i) => parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)));
 }
 
 /** Relative luminance of a #RRGGBB color (WCAG). */

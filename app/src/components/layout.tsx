@@ -9,10 +9,16 @@ import { useStyle, useTheme } from '@/hooks/use-theme';
 /**
  * Space to keep clear at the bottom of a tab screen. On iOS the native tab bar floats over
  * content; on Android and web the screen already ends above the bar.
+ *
+ * Inside native tabs (SDK 58) a screen's bottom safe area already includes the tab bar (about 84 pt
+ * on a Face ID iPhone), so adding the bar again left a gap as tall as the bar. A bottom inset that
+ * small (the home indicator alone is 34 or less) means the bar isn't in it, so it's added then.
  */
 export function useBottomInset(): number {
   const insets = useSafeAreaInsets();
-  return Platform.OS === 'ios' ? BottomTabInset + insets.bottom : 0;
+  if (Platform.OS !== 'ios') return 0;
+  const barIncluded = insets.bottom > 40;
+  return (barIncluded ? insets.bottom : BottomTabInset + insets.bottom) + 4;
 }
 
 /** True at large system font sizes, where more content moves into the scroll area. */

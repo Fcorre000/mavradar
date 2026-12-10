@@ -84,9 +84,12 @@ export function SwitchRow({
   last?: boolean;
 }) {
   const theme = useTheme();
+  const appStyle = useStyle();
   const frame = useRowFrame(last, !!description);
+  // A face with a text nudge draws its words lower than their box; the switch moves with them.
+  const nudge = appStyle.type.body.fontSize * appStyle.textNudge;
   return (
-    <View style={frame}>
+    <View style={[frame, styles.switchRow]}>
       <View style={styles.labels}>
         <T color={disabled ? theme.textSecondary : theme.text}>{label}</T>
         {description ? (
@@ -103,6 +106,7 @@ export function SwitchRow({
         trackColor={{ false: theme.track, true: theme.primary }}
         thumbColor={value ? theme.onPrimary : theme.background}
         ios_backgroundColor={theme.track}
+        style={nudge ? { transform: [{ translateY: nudge }] } : undefined}
       />
     </View>
   );
@@ -164,6 +168,8 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   tall: { paddingVertical: 8 },
+  // The switch is about as tall as the row, so without this it touches the divider above.
+  switchRow: { paddingVertical: 6 },
   inset: { marginLeft: 16, paddingRight: 16 },
   group: { overflow: 'hidden', paddingVertical: 4 },
   groupClip: { overflow: 'hidden' },

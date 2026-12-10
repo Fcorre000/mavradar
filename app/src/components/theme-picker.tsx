@@ -2,8 +2,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { CheckIcon } from '@/components/icons';
 import { T } from '@/components/text';
-import { paletteForStyle, styleFor, type StyleId } from '@/constants/styles';
-import { BrandSchemes, DefaultBrand, Size, ThemeOrder, type BrandScheme } from '@/constants/theme';
+import { paletteForStyle, styleFor, themesFor, type StyleId } from '@/constants/styles';
+import { BrandSchemes, DefaultBrand, Size, type BrandScheme } from '@/constants/theme';
 import { useScheme, useTheme } from '@/hooks/use-theme';
 
 /**
@@ -25,8 +25,9 @@ export function ThemePicker({
   const scheme = useScheme();
   const style = styleFor(styleId);
   const fallback = style.palettes ? undefined : DefaultBrand;
-  const options = style.palettes ? [undefined, ...ThemeOrder] : ThemeOrder;
-  const chosen = value ?? fallback;
+  const themes = themesFor(styleId);
+  const options = style.palettes ? [undefined, ...themes] : themes;
+  const chosen = value && themes.includes(value) ? value : fallback;
   const label = (id: BrandScheme | undefined) => `${id ? BrandSchemes[id].name : style.name}${id === fallback ? ' (default)' : ''}`;
   return (
     <View style={styles.wrap}>
@@ -60,7 +61,7 @@ const RING = Size.touchTarget + 8;
 
 const styles = StyleSheet.create({
   wrap: { gap: 8 },
-  // Six swatches don't fit one row on a 360 dp phone, so they wrap rather than shrink under the touch target.
+  // On a very narrow phone the swatches wrap rather than shrink under the touch target.
   row: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
   ring: { width: RING, height: RING, borderRadius: RING / 2, borderWidth: 2, padding: 4 },
   swatch: { flex: 1, borderRadius: RING / 2, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
