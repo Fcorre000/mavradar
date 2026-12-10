@@ -39,7 +39,7 @@ export function Button({ label, sublabel, icon, variant = 'filled', onPress, acc
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [
         styles.base,
-        { backgroundColor: bg, borderRadius: appStyle.radius.button, minHeight: variant === 'text' || variant === 'outline' ? appStyle.size.buttonCompact : appStyle.size.button },
+        { backgroundColor: bg, borderRadius: appStyle.radius.button, borderCurve: 'continuous', minHeight: variant === 'text' || variant === 'outline' ? appStyle.size.buttonCompact : appStyle.size.button },
         variant === 'outline' && { borderWidth: 1, borderColor: theme.outline },
         base,
         (center || !sublabel) && styles.center,

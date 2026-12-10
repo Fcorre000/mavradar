@@ -1,4 +1,4 @@
-import { paletteForStyle, pillRadius, styleFor, StyleOrder, Styles, textStyle, type FontWeightToken, type StyleId } from '../styles';
+import { paletteForStyle, pillRadius, themesFor, styleFor, StyleOrder, Styles, textStyle, type FontWeightToken, type StyleId } from '../styles';
 import { BrandFont, BrandSchemes, DefaultBrand, Layout, Radius, Size, TypeScale } from '../theme';
 
 // Every style must cover the whole app and keep it usable. Contrast for styles with their own
@@ -102,5 +102,19 @@ describe('a color theme in a style', () => {
   test('Civic already lays its colors out like the themes, so nothing swaps', () => {
     const light = paletteForStyle('civic', 'graphite', 'light');
     expect([light.background, light.backgroundElement]).toEqual([graphite.light.background, graphite.light.backgroundElement]);
+  });
+});
+
+
+describe('the themes each style offers', () => {
+  test('Signal offers all five; the others leave out Cobalt, which looks like their own blue default', () => {
+    expect(themesFor('signal')).toEqual(['transitNavy', 'graphite', 'cobalt', 'prairieSlate', 'railtie']);
+    for (const id of ['clarity', 'civic', 'model'] as const) {
+      expect(themesFor(id)).toEqual(['transitNavy', 'graphite', 'prairieSlate', 'railtie']);
+    }
+  });
+
+  test("a pick saved before its theme was left out shows the style's own colors", () => {
+    expect(paletteForStyle('model', 'cobalt', 'light')).toBe(Styles.model.palettes?.light);
   });
 });
