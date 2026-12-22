@@ -66,11 +66,20 @@ def test_a_longer_gap_ends_it() -> None:
     assert track is not None and track.start_t == 5
 
 
+def test_the_speed_is_the_recent_one_however_long_the_track() -> None:
+    # Steady traffic can be one track for an hour, and every reading takes this median.
+    track = build(*steady(600, mps=1.3, every=0.1), *(speed(600 + i / 10) for i in range(1, 101)))
+
+    assert track is not None and track.duration_s == 610
+    assert track.median_speed_mps == 11
+    assert len(track.speeds_mps) == 100
+
+
 def test_the_strongest_object_above_the_floor_counts() -> None:
     builder = TrackBuilder(S)
     track = builder.add(SpeedReport(0, (Speed(1.3, 300.0), Speed(11.0, 90.0))))
 
-    assert track is not None and track.speeds_mps == [1.3]  # strongest first, as the radar lists them
+    assert track is not None and list(track.speeds_mps) == [1.3]  # strongest first, as the radar lists them
 
 
 def test_in_band_comes_from_the_range_frames_not_the_range_reports() -> None:

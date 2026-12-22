@@ -17,6 +17,7 @@ from mavradar_edge.contract import Direction
 
 # One raw range band on the OPS243-C: what ?z reported on the bench (docs/RADAR_BENCH_2026-12-04.md).
 OPS243_RANGE_BIN_M = 0.3407
+OPS243_RANGE_BANDS = 512  # in every range FFT line; one with fewer lost some on the way
 
 
 @dataclass(frozen=True)

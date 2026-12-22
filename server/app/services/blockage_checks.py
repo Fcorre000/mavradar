@@ -8,13 +8,21 @@ never cancelled: once the crossing clears, the rest arrive and do nothing.
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import AwareDatetime
 
-from app.contract import BLOCKAGE_CHECKS_MIN, AlertMode, ContractModel, CrossingId, ReportedState
+from app.contract import (
+    BLOCKAGE_CHECKS_MIN,
+    AlertMode,
+    ContractModel,
+    CrossingDoc,
+    CrossingId,
+    ReportedState,
+)
 from app.domain.crossing_state import AlertKind
 from app.repositories.base import AlertLog, AlertRecordStore, CrossingRepository
 from app.services.alert_policy import AlertPolicy, Recipients
@@ -146,16 +154,28 @@ async def reload_open_blockages(
             continue
         since = blockage.since or doc.since
         alert_log.restore(replace(blockage, since=since))
-        tracker.restore(
-            blockage.crossing_id,
-            CrossingReading(
-                state=doc.state,
-                since=since,
-                stopped_at=doc.stopped_at,
-                detected_at=doc.detected_at,
-                clear_since=doc.clear_since,
-                had_stop=doc.stopped_at is not None,
-            ),
-        )
+        tracker.restore(blockage.crossing_id, replace(_saved_reading(doc), since=since))
         restored += 1
     return restored
+
+
+async def reload_crossings(
+    crossing_ids: Iterable[str], crossings: CrossingRepository, tracker: CrossingTracker
+) -> None:
+    """At startup, after the open blockages: put every other crossing back too, so "Clear since"
+    doesn't restart with the server."""
+    for crossing_id in crossing_ids:
+        doc = await crossings.load_state(crossing_id)
+        if doc is not None:
+            tracker.restore(crossing_id, _saved_reading(doc))
+
+
+def _saved_reading(doc: CrossingDoc) -> CrossingReading:
+    return CrossingReading(
+        state=doc.state,
+        since=doc.since,
+        stopped_at=doc.stopped_at,
+        detected_at=doc.detected_at,
+        clear_since=doc.clear_since,
+        had_stop=doc.stopped_at is not None,
+    )

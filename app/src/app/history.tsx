@@ -13,6 +13,7 @@ import { plateShadow } from '@/constants/styles';
 import { HistoryColors } from '@/constants/theme';
 import { source } from '@/data';
 import { crossingById } from '@/domain/crossings';
+import { blockageStats } from '@/domain/stats';
 import { formatTime, startOfDay } from '@/domain/time';
 import type { BlockageEvent } from '@/domain/types';
 import { useSourceRead } from '@/hooks/use-source-read';
@@ -20,7 +21,6 @@ import { useScheme, useStyle, useTheme } from '@/hooks/use-theme';
 import { setUi, useApp, visibleCrossings } from '@/state/store';
 
 const DAY = 86_400_000;
-const NONE: BlockageEvent[] = [];
 const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`;
 
 export default function HistoryScreen() {
@@ -40,14 +40,17 @@ export default function HistoryScreen() {
   const [picking, setPicking] = useState(false);
 
   const crossing = crossingById(crossingId);
-  // Two reads, so a slow one doesn't hold up the other. allEvents and today aren't read: they
-  // re-read when a blockage finishes or the day turns over.
-  const stats = useSourceRead(() => source.getHistory(crossing.id, range), [allEvents, crossing.id, today, range]);
-  const blockages = useSourceRead(() => source.getBlockages(crossing.id, range), [allEvents, crossing.id, today, range]) ?? NONE;
+  // Counted from the list, not the server's saved totals: those only change when a blockage ends, so
+  // after a quiet week they would disagree with the list below them. allEvents isn't read: it
+  // re-reads when a blockage finishes.
+  const stats = useSourceRead(async () => {
+    const tonight = new Date(today).setHours(24, 0, 0, 0) - 1;
+    return blockageStats(await source.getBlockages(crossing.id, range), crossing.id, tonight, range);
+  }, [allEvents, crossing.id, today, range]);
   const hours = stats?.hours ?? [];
   const max = Math.max(...hours);
   const peak = hours.indexOf(max);
-  const sections = useMemo(() => byDay(blockages, today), [blockages, today]);
+  const sections = useMemo(() => byDay(stats?.events ?? [], today), [stats, today]);
 
   const pickerOptions = [...crossings]
     .sort((a, b) => Number(following.includes(b.id)) - Number(following.includes(a.id)) || a.name.localeCompare(b.name))
@@ -102,7 +105,7 @@ export default function HistoryScreen() {
           ListHeaderComponent={
             <View style={[styles.listHeader, { gap: appStyle.space.section }]}>
               <T tabular>
-                <T weight={700}>{range} days:</T> {stats.count} blockages · typical {stats.typicalMin === null ? 'not enough data yet' : `${stats.typicalMin} min`}
+                <T weight={700}>{range} days:</T> {stats.count} {stats.count === 1 ? 'blockage' : 'blockages'} · typical {stats.typicalMin === null ? 'not enough data yet' : `${stats.typicalMin} min`}
                 {stats.longest ? ` · longest ${stats.longest.durationMin} min${stats.longest.stopped ? ' (stopped)' : ''}` : ''}
               </T>
 

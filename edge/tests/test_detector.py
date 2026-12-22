@@ -3,7 +3,7 @@ table (and tests/data/README.md), and nothing for the truck, the empty track, or
 real bike and walker recordings. Then the details: event fields, the clear hold, faults, OC."""
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -35,14 +35,23 @@ S = DetectorSettings()
 MAP = BackgroundMap.from_frames(list(ReplaySource(DATA / "empty_track.jsonl", speed=0).range_frames(1e9)))
 
 
-def detector(log_only: bool = True, background: BackgroundMap = MAP, start_offline: bool = False) -> Detector:
+def radar_clock(t: float) -> datetime:
+    return START + timedelta(seconds=t)
+
+
+def detector(
+    log_only: bool = True,
+    background: BackgroundMap = MAP,
+    start_offline: bool = False,
+    time_of: Callable[[float], datetime] = radar_clock,
+) -> Detector:
     return Detector(
         node_id="node-a",
         crossing_id="794980D",
         log_only=log_only,
         background=background,
         settings=S,
-        time_of=lambda t: START + timedelta(seconds=t),
+        time_of=time_of,
         start_offline=start_offline,
     )
 
@@ -126,6 +135,29 @@ def test_a_clear_is_dated_when_the_train_left_not_when_it_was_confirmed() -> Non
     # About the 3 s gap allowance after the last car, not that plus the 10 s hold.
     after_last_motion = (clear.occurred_at - START).total_seconds() - last_motion
     assert S.gap_s <= after_last_motion < S.gap_s + 1
+
+
+def test_events_have_the_same_times_on_the_nodes_clock() -> None:
+    # The node's clock only knows "now", whatever radar time it's asked about.
+    now = START
+    d = detector(time_of=lambda t: now)
+    events: list[CrossingEvent] = []
+    for reading in log("train_stopping").readings():
+        now = radar_clock(reading.t)
+        events += run([reading], d)
+
+    assert [e.occurred_at for e in events] == [e.occurred_at for e in run(log("train_stopping").readings())]
+
+
+def test_a_lost_radar_is_dated_at_its_last_reading_on_the_nodes_clock() -> None:
+    now = START
+    d = detector(time_of=lambda t: now)
+    d.on_reading(RangeFrame(100, MAP.bin_size_m, MAP.normal))
+    now += timedelta(seconds=10)  # silence, until the radar counts as lost
+
+    lost = d.radar_lost()
+
+    assert lost is not None and lost.occurred_at == START
 
 
 # The clear hold
@@ -213,6 +245,20 @@ def test_a_clear_is_never_dated_before_the_approach_it_ends() -> None:
 
     assert changes(events) == [(R.CLEAR, R.APPROACHING), (R.APPROACHING, R.CLEAR)]
     assert events[1].occurred_at > events[0].occurred_at
+
+
+def test_events_never_go_back_in_time() -> None:
+    # A stopped train's band empties with no motion seen: blocked, then a clear that began earlier.
+    # The server drops an event dated before the last one.
+    events = run(
+        radar(100, 15, -11, TRAIN_FRAME)
+        + radar(115, 20, None, TRAIN_FRAME)
+        + radar(135, 15, None, MAP.normal)
+    )
+
+    assert changes(events)[-2:] == [(R.STOPPED, R.BLOCKED), (R.BLOCKED, R.CLEAR)]
+    times = [e.occurred_at for e in events]
+    assert times == sorted(times)
 
 
 def test_a_moving_train_the_band_loses_for_a_while_stays_blocked() -> None:

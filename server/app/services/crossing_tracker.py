@@ -203,8 +203,9 @@ def _finished(old: CrossingReading | None, event: CrossingEventIn) -> FinishedBl
     """The blockage this change ended, read from the crossing as it was just before the clear."""
     if event.to_state is not S.CLEAR or event.from_state not in (S.BLOCKED, S.STOPPED):
         return None  # approaching to clear: no blockage happened
-    if old is None or old.since is None:
-        # After a restart the server doesn't know when it began; S5's reload of blockages/{id} fixes it.
+    if old is None or old.since is None or old.since > event.occurred_at:
+        # After a restart whose reload failed, the server doesn't know when it began, or knows only
+        # the heartbeat that said blocked, which can be later than the moment the train left.
         logger.warning(
             "blockage ended with no known start; not recorded",
             extra={"event_id": str(event.event_id), "crossing_id": event.crossing_id},

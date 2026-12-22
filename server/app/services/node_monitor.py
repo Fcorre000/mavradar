@@ -130,6 +130,7 @@ class NodeMonitor:
         crossing_id = config.crossing_id
         battery_ok = self.sensor(crossing_id).battery_ok
         previous = self._nodes.get(heartbeat.node_id)
+        first = previous is None or previous.heartbeat is None  # in this run of the server
         flags = health_flags(heartbeat, self._limits)
         status = _online(heartbeat)
 
@@ -156,8 +157,9 @@ class NodeMonitor:
             self._owe(crossing_id, Unsaved.CROSSING)
             if reconciled.ended_blockage:
                 self._owe(crossing_id, Unsaved.BLOCKAGE)
-        if self.sensor(crossing_id).battery_ok != battery_ok:
-            self._owe(crossing_id, Unsaved.CROSSING)  # the app shows the battery warning
+        if first or self.sensor(crossing_id).battery_ok != battery_ok:
+            # The app shows the battery warning, and a deploy may have changed the alert mode.
+            self._owe(crossing_id, Unsaved.CROSSING)
 
         new_flags = tuple(flag for flag in flags if previous is None or flag not in previous.flags)
         if new_flags:

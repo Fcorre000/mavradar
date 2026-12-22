@@ -25,7 +25,7 @@ from app.repositories.firestore import (
 )
 from app.repositories.memory import MemoryAlertLog
 from app.services.alert_policy import AlertPolicy
-from app.services.blockage_checks import reload_open_blockages
+from app.services.blockage_checks import reload_crossings, reload_open_blockages
 from app.services.crossing_tracker import CrossingTracker
 from app.services.device_sync import DeviceSync
 from app.services.event_log import EventLog
@@ -117,9 +117,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             RELOAD_TIMEOUT_S,
         )
         logger.info("reloaded %d open blockages", reloaded)
+        crossing_ids = sorted({node.crossing_id for node in settings.nodes.values()})
+        await asyncio.wait_for(
+            reload_crossings(crossing_ids, stores.crossings, app.state.crossing_tracker), RELOAD_TIMEOUT_S
+        )
     except Exception:
         # Start anyway: alerts for new trains matter more than the checks of one already blocking.
-        logger.exception("reloading open blockages failed; their remaining blocked alerts are lost")
+        # A blocking crossing whose record didn't load isn't reloaded either: its checks would tell
+        # everyone again.
+        logger.exception("reloading crossings failed; the remaining alerts of open blockages are lost")
     yield
 
 
