@@ -367,6 +367,8 @@ EDGES: list[tuple[str, str, str, tuple[str | int, ...], object, bool]] = [
     ("alert-types-missing-one", "device", "with-preferences", ("alertTypes", "cleared"), MISSING, False),
     ("time-zone-null", "device", "with-preferences", ("timeZone",), None, False),
     ("time-zone-spaces", "device", "with-preferences", ("timeZone",), "America/New York", False),
+    ("muted-until-null", "device", "with-preferences", ("mutedUntil",), None, True),
+    ("muted-until-number", "device", "with-preferences", ("mutedUntil",), 1760000000, False),
     ("quiet-hours-null", "device", "with-preferences", ("quietHours",), None, True),
     ("quiet-hours-no-colon", "device", "with-preferences", ("quietHours", "start"), "2200", False),
     ("commute-windows-null", "device", "with-preferences", ("commuteWindows",), None, True),

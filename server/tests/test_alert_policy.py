@@ -11,6 +11,7 @@ from app.services.alert_rules import (
     LatenessRule,
     LogOnlyRule,
     MinimumBlockageRule,
+    MutedRule,
     QuietHoursRule,
     ToldAlreadyRule,
 )
@@ -36,6 +37,7 @@ def test_rule_order() -> None:
         LogOnlyRule,
         LatenessRule,
         AlertTypeRule,
+        MutedRule,
         QuietHoursRule,
         CommuteWindowRule,
         MinimumBlockageRule,

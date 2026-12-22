@@ -11,6 +11,9 @@ interface TimestampLike {
 
 const ms = (t: TimestampLike | null | undefined) => (t ? t.toMillis() : null);
 
+/** The server saves a blockage's exact length; the app shows whole minutes, and never "0 min". */
+const wholeMinutes = (min: number) => Math.max(1, Math.round(min));
+
 /**
  * Maps a crossings/{usdotId} document to a CrossingReading. The full shape lives in
  * contract/schemas/firestore/crossing.schema.json; the fields read here:
@@ -39,7 +42,7 @@ export function toReading(crossingId: string, d: DocumentData): CrossingReading 
  * to a BlockageEvent.
  */
 export function toBlockage(crossingId: string, id: string, d: DocumentData): BlockageEvent {
-  return { id, crossingId, start: ms(d.start) ?? 0, durationMin: d.durationMin, stopped: d.stopped };
+  return { id, crossingId, start: ms(d.start) ?? 0, durationMin: wholeMinutes(d.durationMin), stopped: d.stopped };
 }
 
 /**
@@ -48,6 +51,6 @@ export function toBlockage(crossingId: string, id: string, d: DocumentData): Blo
  */
 export function toHistoryStats(d: DocumentData | undefined, days: 7 | 30): HistoryStats {
   if (!d) return { count: 0, typicalMin: null, typicalStoppedMin: null, longest: null, hours: Array(24).fill(0), perDay: Array(days).fill(0) };
-  const longest = d.longest ? { durationMin: d.longest.durationMin, stopped: d.longest.stopped } : null;
+  const longest = d.longest ? { durationMin: wholeMinutes(d.longest.durationMin), stopped: d.longest.stopped } : null;
   return { count: d.count, typicalMin: d.typicalMin, typicalStoppedMin: d.typicalStoppedMin, longest, hours: d.hours, perDay: d.perDay };
 }

@@ -33,9 +33,14 @@ def build(*readings: SpeedReport | RangeReport, band_at: float | None = None) ->
     return track
 
 
-def verdict(*readings: SpeedReport, band_at: float | None = None) -> Verdict:
+def verdict(*readings: SpeedReport, band: tuple[float, float] | None = None) -> Verdict:
+    """`band`: from when to when range frames showed the track band train-sized."""
     # Moving-train rules only; the background map and stopped are in test_background.py.
-    return RuleBasedClassifier(S).classify(build(*readings, band_at=band_at), occupied=False, still_s=0.0)
+    builder = TrackBuilder(S)
+    track = None
+    for reading in readings:
+        track = builder.add(reading, min(reading.t, band[1]) if band and reading.t >= band[0] else None)
+    return RuleBasedClassifier(S).classify(track, occupied=False, still_s=0.0)
 
 
 def steady(seconds: float, mps: float = 11.0, every: float = 0.2) -> list[SpeedReport]:
@@ -90,27 +95,43 @@ def test_one_dropped_band_reading_doesnt_lose_the_train() -> None:
 # The rules
 
 
-def test_present_needs_duration_speed_and_the_band() -> None:
-    assert verdict(*steady(10), band_at=9) is V.TRAIN_PRESENT
+def test_present_needs_ten_seconds_in_the_band_at_train_speed() -> None:
+    assert verdict(*steady(15), band=(4, 15)) is V.TRAIN_PRESENT
+
+
+def test_a_longer_gap_in_the_band_starts_the_count_again() -> None:
+    def in_band_s(*frames: float) -> float:
+        """Steady movement for 11 s, with the band train-sized in range frames at these times."""
+        builder = TrackBuilder(S)
+        track = None
+        for reading in steady(11):
+            track = builder.add(reading, max((f for f in frames if f <= reading.t), default=None))
+        return track.in_band_s if track else 0.0
+
+    assert in_band_s(0, 2.5, 5, 7.5, 10) == 10  # 2.5 s apart: the gaps between a train's cars
+    assert in_band_s(0, 2.5, 5, 9, 11) == 2  # 4 s with nothing in the band: something else came
 
 
 @pytest.mark.parametrize(
-    ("readings", "band_at"),
+    ("readings", "band"),
     [
-        (steady(9), 8),  # too short: a truck
-        (steady(10, mps=1.3), 9),  # too slow: a walker
-        (steady(10, mps=-11), None),  # never in the band, never toward
+        (steady(9), (0, 9)),  # too short: a truck
+        (steady(38), (30, 38)),  # a truck in steady traffic: long movement, short in the band
+        (steady(15, mps=1.3), (0, 15)),  # too slow: a walker
+        (steady(15, mps=-11), None),  # never in the band, never toward
     ],
-    ids=["too short", "too slow", "off the track"],
+    ids=["too short", "a truck in traffic", "too slow", "off the track"],
 )
-def test_present_fails_if_any_one_is_missing(readings: list[SpeedReport], band_at: float | None) -> None:
-    assert verdict(*readings, band_at=band_at) is not V.TRAIN_PRESENT
+def test_present_fails_if_any_one_is_missing(
+    readings: list[SpeedReport], band: tuple[float, float] | None
+) -> None:
+    assert verdict(*readings, band=band) is not V.TRAIN_PRESENT
 
 
 def test_strength_alone_never_makes_a_train() -> None:
     loud = [SpeedReport(i * 0.2, (Speed(0.5, 900.0),)) for i in range(60)]  # 12 s, very strong, slow
 
-    assert verdict(*loud, band_at=11) is V.NOT_A_TRAIN
+    assert verdict(*loud, band=(0, 12)) is V.NOT_A_TRAIN
 
 
 def test_approaching_needs_duration_speed_and_toward() -> None:
@@ -122,7 +143,7 @@ def test_approaching_needs_duration_speed_and_toward() -> None:
 def test_a_train_reaching_the_crossing_stays_approaching_until_confirmed() -> None:
     # At the crossing it moves across, not toward the radar, but it is in the band.
     assert (
-        verdict(*steady(4), *(speed(4 + i * 0.2, -11) for i in range(1, 15)), band_at=6)
+        verdict(*steady(4), *(speed(4 + i * 0.2, -11) for i in range(1, 15)), band=(4, 7))
         is V.TRAIN_APPROACHING
     )
 

@@ -59,11 +59,12 @@ class HeartbeatResult:
 
 @dataclass(frozen=True)
 class NoteDue:
-    """A crossing whose node has been quiet long enough for the "status unknown" note (SD6)."""
+    """A crossing without a working sensor long enough for the "status unknown" note (SD6): its node
+    went quiet, or keeps saying its radar is broken."""
 
     node_id: str
     crossing_id: str
-    last_seen: datetime | None  # None: not heard from since before the server started
+    last_seen: datetime | None  # last heard from with a working radar; None: not in this run
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ class _Node:
     snapshot_at: datetime | None = None  # last snapshot handed out for saving
     snapshot_stale: bool = True  # status or flags changed since then
     noted: bool = False  # this outage's "status unknown" note has gone out (UC3 4b)
+    working_at: datetime | None = None  # last heard from with a working radar
 
 
 def _crossing_state(heartbeat: HeartbeatIn) -> ReportedState:
@@ -137,11 +139,18 @@ class NodeMonitor:
         node = previous or _Node(crossing_id, config, received_at, status, flags, heartbeat)
         node.snapshot_stale |= previous is not None and (status, flags) != (previous.status, previous.flags)
         node.last_seen, node.status, node.flags, node.heartbeat = received_at, status, flags, heartbeat
-        node.noted = False  # the outage, if there was one, is over
+        if heartbeat.status is not NodeStatus.FAULTED:
+            node.working_at = received_at
+            node.noted = False  # the outage, if there was one, is over
         node.crossing_id, node.config = crossing_id, config
         self._nodes[heartbeat.node_id] = node
 
-        reconciled = self._tracker.reconcile(crossing_id, _crossing_state(heartbeat), heartbeat.sent_at)
+        reconciled = self._tracker.reconcile(
+            crossing_id,
+            _crossing_state(heartbeat),
+            heartbeat.sent_at,
+            events_waiting=bool(heartbeat.buffered_events),
+        )
         if reconciled is not None:
             self._log_reconcile(heartbeat, crossing_id, reconciled)
             self._owe(crossing_id, Unsaved.CROSSING)
@@ -217,6 +226,9 @@ class NodeMonitor:
             snapshot_at=None,
             snapshot_stale=False,  # nodes/{nodeId} already says this
             noted=offline and now - doc.last_seen_at >= NOTE_AFTER,
+            # shortcut: when a radar broke isn't saved, so a server restart while it's still broken
+            # sends the note again. Save the time in nodes/{nodeId} if restarts become common.
+            working_at=doc.last_seen_at,
         )
 
     def check(self, now: datetime, configs: Mapping[str, NodeConfig]) -> NodeCheck:
@@ -228,29 +240,34 @@ class NodeMonitor:
         for node_id, config in sorted(configs.items()):
             node = self._nodes.get(node_id)
             last_seen = node.last_seen if node else None
-            # Before the first heartbeat of this run, count from the start, not from never.
-            quiet_since = max(last_seen, self._started_at) if last_seen else self._started_at
-            if now - quiet_since <= OFFLINE_AFTER:
+            if now - self._since_start(last_seen) > OFFLINE_AFTER:
+                if node is None:
+                    node = _Node(config.crossing_id, config, None, NodeOnline.ONLINE, (), None)
+                    self._nodes[node_id] = node
+                if node.status is not NodeOnline.OFFLINE:
+                    node.status = NodeOnline.OFFLINE
+                    went_offline.append(node_id)
+                    # Any open blockage stays open: silence says nothing about the train (UC3 3a).
+                    if self._tracker.mark_offline(node.crossing_id):
+                        self._owe(node.crossing_id, Unsaved.CROSSING)
+                    self._owe(node.crossing_id, Unsaved.NODES)
+                    logger.warning(
+                        "node offline: no heartbeat since %s",
+                        last_seen.isoformat() if last_seen else "before the server started",
+                        extra={"node_id": node_id, "crossing_id": node.crossing_id},
+                    )
+            if node is None or node.noted:
                 continue
-            if node is None:
-                node = _Node(config.crossing_id, config, None, NodeOnline.ONLINE, (), None)
-                self._nodes[node_id] = node
-            if node.status is not NodeOnline.OFFLINE:
-                node.status = NodeOnline.OFFLINE
-                went_offline.append(node_id)
-                # Any open blockage stays open: silence says nothing about the train (UC3 3a).
-                if self._tracker.mark_offline(node.crossing_id):
-                    self._owe(node.crossing_id, Unsaved.CROSSING)
-                self._owe(node.crossing_id, Unsaved.NODES)
-                logger.warning(
-                    "node offline: no heartbeat since %s",
-                    last_seen.isoformat() if last_seen else "before the server started",
-                    extra={"node_id": node_id, "crossing_id": node.crossing_id},
-                )
-            if not node.noted and now - quiet_since >= NOTE_AFTER:
+            # Counts from the last working radar, not the last heartbeat: a node that keeps saying
+            # its radar is broken leaves followers just as much in the dark (UC1 5e).
+            if now - self._since_start(node.working_at) >= NOTE_AFTER:
                 node.noted = True  # before anything is sent, so the note can only go once
-                notes.append(NoteDue(node_id, node.crossing_id, last_seen))
+                notes.append(NoteDue(node_id, node.crossing_id, node.working_at))
         return NodeCheck(tuple(went_offline), tuple(notes))
+
+    def _since_start(self, at: datetime | None) -> datetime:
+        """When to count from: before the first heartbeat of this run it's the start, not never."""
+        return max(at, self._started_at) if at else self._started_at
 
     def _owe(self, crossing_id: str, write: Unsaved) -> None:
         self._unsaved.setdefault(crossing_id, set()).add(write)

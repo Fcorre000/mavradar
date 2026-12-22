@@ -28,7 +28,7 @@ from mavradar_edge.radar.source import OcReport, RangeFrame, Reading
 
 logger = logging.getLogger(__name__)
 
-CLASSIFIER_VERSION = "rules-1"  # so later data shows which rules made each call
+CLASSIFIER_VERSION = "rules-2"  # so later data shows which rules made each call
 TRAIN_STATES = (ReportedState.APPROACHING, ReportedState.BLOCKED, ReportedState.STOPPED)
 CALL_MEMORY_S = 900.0  # how far back an OC report can look for the detector's own call
 
@@ -111,12 +111,18 @@ class Detector:
             self._quiet_since = None
         quiet_s = 0.0 if self._quiet_since is None else t - self._quiet_since
 
-        ev = Evidence(t, verdict, track is not None, moving, occupied, quiet_s)
+        left = self._band.empty_s(t) >= self._s.clear_moving_s
+
+        ev = Evidence(t, verdict, track is not None, moving, occupied, quiet_s, left)
         new = self._state.next(ev, self._s.clear_hold_s)
-        if new.reported is ReportedState.CLEAR and self._quiet_since is not None:
-            at = self._quiet_since  # a clear happened when the quiet began, not when it was confirmed
-        else:
-            at = t
+        # A clear happened when the quiet began, or when the train left the band while traffic kept
+        # moving, not when it was confirmed.
+        began = None
+        if quiet_s >= self._s.clear_hold_s:
+            began = self._quiet_since
+        elif left:
+            began = self._band.empty_since_t
+        at = began if new.reported is ReportedState.CLEAR and began is not None else t
         return self._move(new, at, track)
 
     def tick(self, now: float) -> CrossingEvent | None:

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mavradar.app/contract/device.schema.json",
   "title": "Device",
-  "description": "devices/{fcmToken}: one phone. The document ID is the FCM push token; the body never holds it. Writer: the app, through registerDevice(). Reader: server. Since A3 the app writes all nine fields, but documents saved by older builds may lack the preference fields; the server fills in safe defaults for those and logs a warning.",
+  "description": "devices/{fcmToken}: one phone. The document ID is the FCM push token; the body never holds it. Writer: the app, through registerDevice(). Reader: server. The app writes every field, but documents saved by older builds may lack the preference fields; the server fills in safe defaults for those and logs a warning.",
   "type": "object",
   "required": ["uid", "platform", "updatedAt"],
   "additionalProperties": false,
@@ -53,7 +53,11 @@
         }
       }
     },
-    "timeZone": { "type": "string", "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$", "description": "IANA time zone name, like America/Chicago" }
+    "timeZone": { "type": "string", "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$", "description": "IANA time zone name, like America/Chicago" },
+    "mutedUntil": {
+      "oneOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }],
+      "description": "Mute today (OQ22): the end of the phone's local day. No train alerts before it; status notes still come. Null: not muted."
+    }
   },
   "$defs": {
     "timestamp": { "type": "string", "format": "date-time", "x-firestore": "timestamp" },

@@ -16,6 +16,7 @@ from app.api.deps import get_clock
 from app.contract import (
     AlertMode,
     AlertTypesDoc,
+    HeartbeatIn,
     NodeDoc,
     NodeHealthDoc,
     NodeOnline,
@@ -34,7 +35,7 @@ from app.repositories.memory import (
 from app.services.crossing_tracker import CrossingTracker
 from app.services.device_sync import DeviceSync
 from app.services.node_monitor import NodeMonitor
-from app.services.notifications import Channel
+from app.services.notifications import Channel, status_unknown_push
 from app.services.subscriptions import SubscriptionMap
 from tests.helpers import device
 from tests.test_blockage_checks import TASK_AUTH, Server, running, settings
@@ -168,10 +169,12 @@ def test_exactly_one_note_goes_out_after_10_minutes(server: Server, clock: Clock
 
 def test_the_note_goes_on_service_status_to_every_follower(server: Server, clock: Clock) -> None:
     subscriptions = cast(SubscriptionMap, app.state.subscriptions)
-    # Alert types off and quiet hours all day: the note still reaches them (the app's shouldDeliver).
+    # Alert types off, quiet hours all day and muted: the note still reaches them (the app's shouldDeliver).
     muted = AlertTypesDoc(approaching=False, blocked=False, stopped=False, cleared=False)
     quiet = QuietHoursDoc(start="00:00", end="23:59")
-    subscriptions.upsert("muted", device("muted", alert_types=muted, quiet_hours=quiet).doc)
+    subscriptions.upsert(
+        "muted", device("muted", alert_types=muted, quiet_hours=quiet, muted_until=clock.at(days=1)).doc
+    )
     heartbeat(server)
 
     check(server, clock, minutes=11)
@@ -212,6 +215,42 @@ def test_a_new_outage_gets_its_own_note(server: Server, clock: Clock) -> None:
     check(server, clock, minutes=22)
 
     assert len(notes(server)) == 2
+
+
+def beat_every_minute(s: Server, clock: Clock, minutes: range, **change: object) -> None:
+    """The node keeps talking: a heartbeat, then the scheduler's check, each minute."""
+    monitor = cast(NodeMonitor, app.state.node_monitor)
+    for minute in minutes:
+        body = {**json.loads(EXAMPLE.read_text()), "sentAt": clock.at(minutes=minute).isoformat(), **change}
+        monitor.record(HeartbeatIn.model_validate(body), settings().nodes[NODE], clock.at(minutes=minute))
+        check(s, clock, minutes=minute)
+
+
+def test_a_dead_radar_gets_one_note_while_the_node_keeps_talking(server: Server, clock: Clock) -> None:
+    """UC1 5e: a node that says its radar is broken follows the same rule as a silent one."""
+    beat_every_minute(server, clock, range(1))  # the radar works at minute 0
+    beat_every_minute(server, clock, range(1, 10), status="faulted", state="sensorOffline")
+    assert notes(server) == []
+
+    beat_every_minute(server, clock, range(10, 30), status="faulted", state="sensorOffline")
+
+    assert len(notes(server)) == 1
+    push, _ = server.fcm.calls[0]
+    assert push.body == status_unknown_push(CROSSING, clock.now).body  # since it last worked
+
+
+def test_a_radar_back_within_10_minutes_sends_no_note(server: Server, clock: Clock) -> None:
+    beat_every_minute(server, clock, range(1, 9), status="faulted", state="sensorOffline")
+    beat_every_minute(server, clock, range(9, 11))
+    beat_every_minute(server, clock, range(11, 19), status="faulted", state="sensorOffline")
+
+    assert notes(server) == []
+
+
+def test_a_calibrating_node_gets_no_note(server: Server, clock: Clock) -> None:
+    beat_every_minute(server, clock, range(30), status="calibrating", state="sensorOffline")
+
+    assert notes(server) == []
 
 
 def test_a_log_only_crossing_gets_no_note(clock: Clock) -> None:

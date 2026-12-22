@@ -23,6 +23,7 @@ class Evidence:
     moving: bool  # real motion just now
     occupied: bool  # the background map sees something train-sized on the track
     quiet_s: float  # how long nothing has moved and the track band has been empty
+    left: bool  # the track band has been empty so long that whatever still moves is road traffic
 
 
 class DetectorState(Protocol):
@@ -72,7 +73,7 @@ class AtCrossingState:
     def next(self, ev: Evidence, clear_hold_s: float) -> DetectorState:
         if ev.verdict is Verdict.TRAIN_STOPPED:
             return STOPPED
-        if ev.quiet_s >= clear_hold_s:
+        if ev.quiet_s >= clear_hold_s or ev.left:
             return IDLE  # the end of the train has left
         return AT_CROSSING
 

@@ -88,6 +88,7 @@ const testPreferences: DevicePreferences = {
   quietHours: null,
   commuteWindows: null,
   timeZone: 'America/Chicago',
+  mutedUntil: null,
 };
 it('what registerDevice writes is a valid device document', () => {
   const androidPayload = devicePayload(
@@ -108,6 +109,15 @@ it('what registerDevice writes is a valid device document', () => {
 
   expect(validate('device')(androidPayload)).toBe(true);
   expect(validate('device')(iosPayload)).toBe(true);
+});
+
+it('a muted phone writes a valid device document', () => {
+  const mutedUntil = new Date('2026-10-09T05:00:00Z');
+  const payload = devicePayload('anon-uid', 'android', '2026-10-08T21:14:03.250Z', ['794980D'], { ...testPreferences, mutedUntil });
+
+  expect(payload.mutedUntil).toBe(mutedUntil);
+  // Firestore stores the Date as a Timestamp; the schema reads both as a date-time string.
+  expect(validate('device')(JSON.parse(JSON.stringify(payload)))).toBe(true);
 });
 
 it('registerDevice includes subscriptions and limits them to 20', () => {
@@ -146,7 +156,7 @@ it('freshness thresholds match the contract', () => {
 it('typical-time sample floor matches the contract', () =>
   expect(TYPICAL_MIN_SAMPLES).toBe(schema('history-summary')['x-typicalMinSamples']));
 
-it('device payload contains exactly the A3 fields', () => {
+it('device payload contains exactly the contract fields', () => {
   const payload = devicePayload(
     'anon-uid',
     'android',
@@ -165,6 +175,7 @@ it('device payload contains exactly the A3 fields', () => {
     'quietHours',
     'commuteWindows',
     'timeZone',
+    'mutedUntil',
   ].sort());
 
   expect(payload.alertTypes).toEqual(testPreferences.alertTypes);

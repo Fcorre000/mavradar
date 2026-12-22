@@ -262,6 +262,7 @@ classDiagram
     class AlertModeRule
     class LogOnlyRule
     class AlertTypeRule
+    class MutedRule
     class QuietHoursRule
     class CommuteWindowRule
     class MinimumBlockageRule
@@ -270,6 +271,7 @@ classDiagram
     AlertRule <|.. AlertModeRule
     AlertRule <|.. LogOnlyRule
     AlertRule <|.. AlertTypeRule
+    AlertRule <|.. MutedRule
     AlertRule <|.. QuietHoursRule
     AlertRule <|.. CommuteWindowRule
     AlertRule <|.. MinimumBlockageRule
@@ -817,8 +819,9 @@ Same fields as the app's `BlockageStats` in `app/src/domain/stats.ts`, without t
 | `quietHours`              | map or null                    | `{ start: "22:00", end: "06:00" }` while quiet hours are on (new, OQ9; the field is already allowed)                        |
 | `commuteWindows`          | array or null                  | `[{ days: [1,2,3,4,5], start: "07:00", end: "09:00" }, ...]` (ISO weekdays, 1 = Monday) while commute windows are on (new, OQ9)                        |
 | `timeZone`                | string                         | IANA name, like `America/Chicago`, so the server reads quiet hours and commute windows in the phone's local time (new, OQ9) |
+| `mutedUntil`              | Timestamp or null              | "Mute today": the end of the phone's local day, null when it's off. Train alerts only; status notes ignore it ([OQ22](00_README.md#open-questions)) |
 
-None of these identify a person. "Mute today" stays on the phone for now, which breaks it on live data; see [OQ22](00_README.md#open-questions).
+None of these identify a person.
 
 **`nodes/{nodeId}`**: server-only. Writer: server.
 
