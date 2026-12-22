@@ -1,0 +1,34 @@
+name: firestore
+
+# The tests that need a real database: who may read and write (firestore.rules), the app's reads, and
+# the server's storage, all against the Firestore emulator. npm test and the server's pytest skip them.
+on:
+  pull_request:
+
+jobs:
+  check:
+    name: firestore
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21 # the emulator runs on Java
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.0"
+      - run: npm ci
+        working-directory: app
+      - run: uv sync --locked
+        working-directory: server
+      # Two steps, so a failure names its side. No credentials: the emulator needs none.
+      - name: rules and app reads
+        run: npx --yes firebase-tools@14.9.0 emulators:exec --only firestore "node --test app/test/firestore.rules.test.cjs app/test/a5-firestore-client.test.cjs"
+      - name: server storage
+        run: npx --yes firebase-tools@14.9.0 emulators:exec --only firestore "cd server && uv run pytest -m emulator"

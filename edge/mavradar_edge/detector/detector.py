@@ -15,7 +15,7 @@ import logging
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from mavradar_edge.contract import CrossingEvent, Direction, NodeStatus, ReportedState, Train
@@ -28,13 +28,13 @@ from mavradar_edge.radar.source import OcReport, RangeFrame, Reading
 
 logger = logging.getLogger(__name__)
 
-CLASSIFIER_VERSION = "rules-2"  # so later data shows which rules made each call
+CLASSIFIER_VERSION = "rules-3"  # so later data shows which rules made each call
 TRAIN_STATES = (ReportedState.APPROACHING, ReportedState.BLOCKED, ReportedState.STOPPED)
 CALL_MEMORY_S = 900.0  # how far back an OC report can look for the detector's own call
 
 
 def wall_clock(t: float) -> datetime:
-    """On the node, an event happens now. Tests map the radar's seconds onto a fixed start instead."""
+    """On the node, a reading is heard now. Tests map the radar's seconds onto a fixed start instead."""
     return datetime.now(UTC)
 
 
@@ -76,6 +76,8 @@ class Detector:
         self._map_version = background.version
         self._state: DetectorState = FAULTED if start_offline else IDLE
         self._last_reading_t: float | None = None
+        self._last_reading_at: datetime | None = None  # the same moment on the node's clock
+        self._last_event_at: datetime | None = None
         self._quiet_since: float | None = None
         self._train_calls: deque[float] = deque()  # times the detector reported a train
 
@@ -92,7 +94,7 @@ class Detector:
 
     def on_reading(self, reading: Reading) -> CrossingEvent | None:
         t = reading.t
-        self._last_reading_t = t
+        self._last_reading_t, self._last_reading_at = t, self._time_of(t)
         self._band.add(reading)
         track = self._tracks.add(reading, self._band.last_occupied_t)
         if isinstance(reading, OcReport):
@@ -153,7 +155,7 @@ class Detector:
             crossing_id=self._crossing_id,
             from_state=old.reported,
             to_state=new.reported,
-            occurred_at=self._time_of(at),
+            occurred_at=self._occurred_at(at),
             log_only=self._log_only,
             train=_train(track)
             if new.reported in (ReportedState.APPROACHING, ReportedState.BLOCKED)
@@ -167,6 +169,17 @@ class Detector:
             extra={"event_id": event.event_id, "crossing_id": self._crossing_id, "log_only": self._log_only},
         )
         return event
+
+    def _occurred_at(self, t: float) -> datetime:
+        """Radar time `t` on the node's clock, counted from the last reading, since an event can be
+        dated before the reading that confirmed it. Never before the last event: the server drops
+        one that is."""
+        if self._last_reading_t is None or self._last_reading_at is None:
+            at = self._time_of(t)
+        else:
+            at = self._last_reading_at + timedelta(seconds=t - self._last_reading_t)
+        self._last_event_at = at if self._last_event_at is None else max(at, self._last_event_at)
+        return self._last_event_at
 
     def _remember_call(self, t: float) -> None:
         self._train_calls.append(t)

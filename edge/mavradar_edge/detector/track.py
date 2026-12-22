@@ -10,12 +10,18 @@ radar can outshout a train on every line (E6 bench test).
 """
 
 import statistics
+from collections import deque
 from dataclasses import dataclass, field
 
 from mavradar_edge.detector.settings import DetectorSettings
 from mavradar_edge.radar.source import Reading, SpeedReport
 
 RECENT = 10  # speed readings that decide the current direction
+SPEEDS_KEPT = 100  # about 10 s of them: every reading takes their median, and traffic can go on for hours
+
+
+def _speeds() -> deque[float]:
+    return deque(maxlen=SPEEDS_KEPT)
 
 
 @dataclass
@@ -23,7 +29,7 @@ class Track:
     start_t: float  # first strong speed reading
     last_t: float  # latest strong speed reading
     now: float  # the latest reading of any kind
-    speeds_mps: list[float] = field(default_factory=list[float])  # every strong reading, signed
+    speeds_mps: deque[float] = field(default_factory=_speeds)  # the latest strong readings, signed
     last_in_band_t: float | None = None  # latest range frame with the track band train-sized
     in_band_since_t: float | None = None  # where that stretch began, across gaps between cars
 
@@ -47,7 +53,7 @@ class Track:
     def toward(self) -> bool:
         """Mostly moving toward the radar lately. Positive speed is toward, so toward also means
         the range is closing."""
-        recent = self.speeds_mps[-RECENT:]
+        recent = list(self.speeds_mps)[-RECENT:]
         return sum(s > 0 for s in recent) > len(recent) / 2
 
     def in_band(self, window_s: float) -> bool:

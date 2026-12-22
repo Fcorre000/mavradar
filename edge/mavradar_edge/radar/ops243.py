@@ -22,7 +22,14 @@ from typing import TextIO
 
 from mavradar_edge.config import NodeConfig
 from mavradar_edge.radar.replay import LineReader, LogFormatError, NotAReading, ReplaySource
-from mavradar_edge.radar.source import OPS243_RANGE_BIN_M, RadarLost, RadarSource, RangeFrame, Reading
+from mavradar_edge.radar.source import (
+    OPS243_RANGE_BANDS,
+    OPS243_RANGE_BIN_M,
+    RadarLost,
+    RadarSource,
+    RangeFrame,
+    Reading,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +117,12 @@ class Ops243Source:
                     continue
                 except LogFormatError as error:
                     logger.warning("skipped a line from the radar: %s (%s)", text[:120], error)
+                    continue
+                if isinstance(reading, RangeFrame) and len(reading.bins) != OPS243_RANGE_BANDS:
+                    # It parses, but its bands don't line up with the map, which would end the node.
+                    logger.warning(
+                        "skipped a range frame with %d bands, not %d", len(reading.bins), OPS243_RANGE_BANDS
+                    )
                     continue
                 if self._record is not None:
                     self._record.write(text + "\n")

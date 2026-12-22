@@ -70,8 +70,6 @@ const config: ExpoConfig = {
         dark: { backgroundColor: MIDNIGHT, image: './assets/images/splash-icon.png' },
       },
     ],
-    'expo-image',
-    'expo-web-browser',
     // Embeds the brand font at build time. The runtime useFonts in app/_layout.tsx stays for Expo Go.
     ['expo-font', { fonts: BRAND_FONTS }],
     // Google Maps on Android. The key lives in the GOOGLE_MAPS_ANDROID_API_KEY EAS env var (never

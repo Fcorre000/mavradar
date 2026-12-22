@@ -238,6 +238,17 @@ def test_an_unknown_start_is_not_recorded() -> None:
     assert finish((S.BLOCKED, S.CLEAR, 3)) is None  # the server restarted mid-blockage
 
 
+def test_a_start_only_a_heartbeat_gave_is_not_recorded_when_the_clear_began_before_it() -> None:
+    # The node dates a clear when the train left, and says blocked until it is sure. A server that
+    # restarted in between knows no other start, and a negative length would never save.
+    tracker = CrossingTracker()
+    tracker.reconcile(CROSSING, S.BLOCKED, at_minute(5))
+
+    outcome = tracker.apply(event(S.BLOCKED, S.CLEAR, at_minute(4)), received_at=at_minute(6))
+
+    assert outcome.applied and outcome.finished is None
+
+
 # reconcile: a heartbeat's state (SD5)
 
 

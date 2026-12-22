@@ -630,6 +630,8 @@ export interface HistoryStats {
 }
 ```
 
+**Changed after the audit (2026-12-22):** History counts its numbers from the `getBlockages` list with `blockageStats`, because the summary document only changes when a blockage ends and could disagree with the list after a quiet week. Status and the crossing sheet still read the summary. The live source listens only to the launch crossing.
+
 **Changed in A5 (2026-11-29):** Status and the crossing sheet read their numbers from `getHistory` too (the typical times and the 7 day bars), and "Last blockage" from `getLastBlockage`, so the live source never streams a crossing's whole history. In live mode the snapshot's `events` holds only today's blockages, for the timeline. An app open costs a few small reads per crossing, however many blockages it has had.
 
 **Changed in A4 (2026-11-28):** History's list of blockages has its own method, `getBlockages`, because the summary document (`history-summary` in `contract/`) holds only the numbers. A live source reads the two separately, so a slow or failed read of one doesn't hold up the other. `HistoryStats` follows the summary document: `typicalMin` is null with too little history, and `longest` is one object or null.

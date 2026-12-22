@@ -595,6 +595,31 @@ def test_a_restored_crossing_gives_way_to_the_next_heartbeat() -> None:
     assert outcome is not None and outcome.ended_blockage
 
 
+def test_a_restart_keeps_clear_since_and_still_saves_the_new_settings() -> None:
+    stores = memory_repositories()
+    docs = cast(MemoryCrossingRepository, stores.crossings).docs
+    docs[CROSSING] = crossing(ReportedState.CLEAR).model_copy(update={"alert_mode": AlertMode.LOG_ONLY})
+
+    with running(stores) as s:  # deployed with alerts on
+        assert s.client.post("/heartbeats", headers=GOOD, json=heartbeat()).status_code == 200
+
+    assert docs[CROSSING].state is ReportedState.CLEAR
+    assert docs[CROSSING].clear_since == T
+    assert docs[CROSSING].alert_mode is AlertMode.BLOCKED_AND_CLEARED
+
+
+def test_a_restart_keeps_the_start_of_a_log_only_blockage() -> None:
+    # It has no saved record of who was told, so only the crossing document knows about it.
+    stores = memory_repositories()
+    crossings = cast(MemoryCrossingRepository, stores.crossings)
+    crossings.docs[CROSSING] = crossing(ReportedState.BLOCKED)
+
+    with running(stores) as s:
+        s.client.post("/heartbeats", headers=GOOD, json=heartbeat(state="blocked"))
+
+    assert crossings.docs[CROSSING].since == T
+
+
 def test_restore_never_overwrites_a_live_crossing() -> None:
     tracker = CrossingTracker()
     tracker.reconcile(CROSSING, ReportedState.CLEAR, T)

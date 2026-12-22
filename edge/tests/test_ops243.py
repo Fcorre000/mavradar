@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import select
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -22,7 +23,7 @@ from mavradar_edge.record import main as record
 
 COMMANDS = "".join(SETTINGS).encode()
 RANGE = '{"time":1588.836, "unit" : "m", "magnitude":1792, "range":0.7}'
-FFT = '{"FFT":[909,1575,1792,1432,1310,603,217,96]}'
+FFT = json.dumps({"FFT": [909, 1575, 1792, 1432, 1310, 603, 217, 96] + [60] * 504})
 SPEED = '{"time":1588.880, "unit" : "mps", "magnitude":31, "speed":-0.5}'
 
 
@@ -55,7 +56,9 @@ class FakeRadar:
             os.close(self.master)
 
     def close(self) -> None:
-        self._thread.join(timeout=5)
+        while self._thread.is_alive():  # still printing what the test never read: the port holds little
+            if select.select([self._slave], [], [], 0.05)[0]:
+                os.read(self._slave, 65536)
         for fd in (self.master, self._slave):
             try:
                 os.close(fd)
@@ -112,6 +115,19 @@ def test_it_keeps_readings_and_skips_the_cut_off_line_replies_and_junk(
     assert readings[1].t == 1588.836  # the FFT takes its range line's time
     assert "radar replied" in caplog.text
     assert caplog.text.count("skipped a line from the radar") == 2  # not the cut-off line, not the blank
+
+
+def test_a_range_frame_with_a_number_missing_is_skipped(
+    radar_with: Radar, caplog: pytest.LogCaptureFixture
+) -> None:
+    # It parses, but its bands don't line up with the map, which would end the node.
+    damaged = FFT.replace("1575,", "", 1)
+    radar = radar_with(RANGE, damaged, FFT, SPEED)
+
+    kept = list(islice(source(radar).readings(), 3))
+
+    assert [type(r) for r in kept] == [RangeReport, RangeFrame, SpeedReport]
+    assert "511" in caplog.text
 
 
 def test_a_silent_radar_is_lost(radar_with: Radar) -> None:
