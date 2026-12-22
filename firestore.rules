@@ -31,12 +31,7 @@ service cloud.firestore {
         && d.keys().hasOnly([
           'uid', 'platform', 'subscriptions', 
           'alertTypes', 'minBlockMin', 'commuteWindows', 
-          'quietHours', 'updatedAt', 'timeZone'
-        ])
-        && d.keys().hasOnly([
-          'uid', 'platform', 'subscriptions', 
-          'alertTypes', 'minBlockMin', 'commuteWindows', 
-          'quietHours', 'updatedAt', 'timeZone'
+          'quietHours', 'updatedAt', 'timeZone', 'mutedUntil'
         ])
         && d.uid is string
         && d.uid == request.auth.uid
@@ -52,6 +47,8 @@ service cloud.firestore {
         && d.timeZone is string
         && d.timeZone.size() >=3
         && d.timeZone.size() <= 64
+        // Older app builds don't send it.
+        && (d.get('mutedUntil', null) == null || d.mutedUntil is timestamp)
     }
 
     function validSubscriptions(s) {

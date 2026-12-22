@@ -474,6 +474,39 @@ def test_a_heartbeat_that_ends_the_blockage_during_a_checks_push_leaves_no_recor
     assert CROSSING not in records(server).blockages
 
 
+# A heartbeat that arrives before an event still waiting on the node (events back off up to a minute)
+
+
+def test_a_blocked_event_that_a_heartbeat_overtook_still_alerts(server: Server) -> None:
+    server.event(10, "blocked", "clear")
+    beat = heartbeat(state="blocked", bufferedEvents=1)
+    assert server.client.post("/heartbeats", headers=GOOD, json=beat).status_code == 200
+    tracker = cast(CrossingTracker, app.state.crossing_tracker)
+    assert tracker.state(CROSSING) is ReportedState.BLOCKED  # the app shows it at once
+
+    server.blocked(20)
+
+    reading = tracker.reading(CROSSING)
+    assert reading is not None and reading.since == datetime.fromisoformat(str(at(20, {})["occurredAt"]))
+    assert server.fire(1) == 200
+    assert server.pushed() == [["default", "one"]]
+
+
+def test_a_clear_event_that_a_heartbeat_overtook_still_alerts_and_is_recorded(server: Server) -> None:
+    server.blocked(20)
+    server.fire(1)
+
+    beat = heartbeat(state="clear", bufferedEvents=1)
+    assert server.client.post("/heartbeats", headers=GOOD, json=beat).status_code == 200
+    body = at(26, {"fromState": "blocked", "toState": "clear"})
+    body["occurredAt"] = f"{datetime.now(UTC) - timedelta(seconds=40):%Y-%m-%dT%H:%M:%S}.000Z"
+    assert server.client.post("/events", headers=GOOD, json=body).status_code == 200
+
+    assert [push.data["kind"] for push, _ in server.fcm.calls] == ["blocked", "cleared"]
+    crossings = cast(MemoryCrossingRepository, server.stores.crossings)
+    assert len(crossings.blockages[CROSSING]) == 1
+
+
 # A restart
 
 

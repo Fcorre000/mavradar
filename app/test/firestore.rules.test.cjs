@@ -73,6 +73,15 @@ test('accepts a valid device document', async () => {
   );
 });
 
+test('accepts Mute today, on and off', async () => {
+  await assertSucceeds(setDoc(deviceRef(), { ...deviceData(), mutedUntil: new Date('2026-10-09T05:00:00Z') }));
+  await assertSucceeds(setDoc(deviceRef(), { ...deviceData(), mutedUntil: null }));
+});
+
+test('rejects a mute that is not a time', async () => {
+  await assertFails(setDoc(deviceRef(), { ...deviceData(), mutedUntil: '2026-10-08' }));
+});
+
 test('rejects invalid blockage threshold', async () => {
   await assertFails(
     setDoc(deviceRef(), {

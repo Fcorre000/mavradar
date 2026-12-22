@@ -272,6 +272,29 @@ def test_reconcile_ignores_a_heartbeat_built_before_the_last_event() -> None:
     assert tracker.state(CROSSING) is S.BLOCKED
 
 
+def test_an_event_older_than_a_heartbeat_still_applies() -> None:
+    """The heartbeat overtook it: only events decide which event is out of order."""
+    tracker = CrossingTracker()
+    tracker.apply(event(S.APPROACHING, S.CLEAR, T0), received_at=T0)
+    tracker.reconcile(CROSSING, S.BLOCKED, T0 + timedelta(seconds=60))
+
+    late = event(S.CLEAR, S.BLOCKED, T0 + timedelta(seconds=30))
+    outcome = tracker.apply(late, received_at=T0 + timedelta(seconds=70))
+
+    assert outcome.applied and outcome.alert is AlertKind.BLOCKED
+    assert tracker.reading(CROSSING) == CrossingReading(
+        S.BLOCKED, since=T0 + timedelta(seconds=30), clear_since=T0
+    )
+
+
+def test_reconcile_leaves_ending_a_blockage_to_the_event_still_waiting() -> None:
+    tracker = CrossingTracker()
+    tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)
+
+    assert tracker.reconcile(CROSSING, S.CLEAR, T0 + timedelta(minutes=3), events_waiting=True) is None
+    assert tracker.state(CROSSING) is S.BLOCKED
+
+
 def test_reconcile_back_from_offline_continues_the_blockage() -> None:
     tracker = CrossingTracker()
     tracker.apply(event(S.CLEAR, S.BLOCKED, T0), received_at=T0)

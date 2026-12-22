@@ -14,6 +14,7 @@ from app.services.alert_rules import (
     LatenessRule,
     LogOnlyRule,
     MinimumBlockageRule,
+    MutedRule,
     QuietHoursRule,
     ToldAlreadyRule,
 )
@@ -26,6 +27,7 @@ HOT_PATH_RULES: tuple[AlertRule, ...] = (
     LogOnlyRule(),
     LatenessRule(),
     AlertTypeRule(),
+    MutedRule(),
     QuietHoursRule(),
     CommuteWindowRule(),
     MinimumBlockageRule(),
@@ -57,8 +59,8 @@ class AlertPolicy:
         return Recipients(tokens, Channel.TRAIN_ALERTS)
 
     def status_note_recipients(self, crossing_id: str, alert_mode: AlertMode) -> Recipients:
-        """Who hears "status unknown" (SD6): every follower, whatever their alert types, quiet
-        hours or commute windows, as the app's shouldDeliver has it. A logOnly crossing alerts
+        """Who hears "status unknown" (SD6): every follower, whatever their alert types, mute,
+        quiet hours or commute windows, as the app's shouldDeliver has it. A logOnly crossing alerts
         nobody about anything. Always service-status."""
         if alert_mode is AlertMode.LOG_ONLY:
             return Recipients([], Channel.SERVICE_STATUS)

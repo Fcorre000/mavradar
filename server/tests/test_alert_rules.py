@@ -12,6 +12,7 @@ from app.services.alert_rules import (
     CommuteWindowRule,
     LatenessRule,
     LogOnlyRule,
+    MutedRule,
     QuietHoursRule,
     ToldAlreadyRule,
     in_window,
@@ -139,6 +140,32 @@ def test_quiet_hours_use_the_phones_time_zone() -> None:
 
 def test_missing_time_zone_means_arlington() -> None:
     assert not QuietHoursRule().allows(device(quiet_hours=QUIET), context(now=chicago("2026-07-06T23:30")))
+
+
+@pytest.mark.parametrize("zone", ["Foo/Bar", "America", "leapseconds"])
+def test_an_unknown_time_zone_means_arlington(zone: str) -> None:
+    """Any app user can write one, and an error here would stop the alert for every follower."""
+    phone = device(quiet_hours=QUIET, time_zone=zone)
+
+    assert not QuietHoursRule().allows(phone, context(now=chicago("2026-07-06T23:30")))
+    assert QuietHoursRule().allows(phone, context(now=chicago("2026-07-06T12:00")))
+
+
+# Mute today: until the end of the phone's local day, which the app works out
+
+
+@pytest.mark.parametrize(
+    ("local", "allowed"),
+    [("2026-07-06T12:00", False), ("2026-07-06T23:59", False), ("2026-07-07T00:00", True)],
+)
+def test_muted_until_the_end_of_the_day(local: str, allowed: bool) -> None:
+    phone = device(muted_until=chicago("2026-07-07T00:00"))
+
+    assert MutedRule().allows(phone, context(now=chicago(local))) is allowed
+
+
+def test_not_muted_allows() -> None:
+    assert MutedRule().allows(device(), context())
 
 
 # Commute windows (2026-07-06 is a Monday; days are ISO, 1 = Monday)

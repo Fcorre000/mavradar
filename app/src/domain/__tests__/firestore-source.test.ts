@@ -92,7 +92,7 @@ describe('FirestoreSource reads', () => {
     const stats = await new FirestoreSource([]).getHistory('794980D', 7);
 
     expect(jest.mocked(doc).mock.calls.at(-1)?.slice(1)).toEqual(['crossings', '794980D', 'summary', '7d']);
-    expect(stats).toEqual({ count: 9, typicalMin: 6, typicalStoppedMin: 14, longest: { durationMin: 23.5, stopped: true }, hours: Array(24).fill(1), perDay: [1, 2, 1, 0, 2, 1, 2] });
+    expect(stats).toEqual({ count: 9, typicalMin: 6, typicalStoppedMin: 14, longest: { durationMin: 24, stopped: true }, hours: Array(24).fill(1), perDay: [1, 2, 1, 0, 2, 1, 2] });
   });
 
   it('reads a crossing with no summary yet as no blockages', async () => {
@@ -115,6 +115,14 @@ describe('FirestoreSource reads', () => {
       ['new', '794980D', 11, true],
       ['old', '794980D', 5, false],
     ]);
+  });
+
+  it('shows whole minutes: the server saves the exact length', async () => {
+    mockedGetDocs.mockResolvedValue({ docs: [eventDoc('a', 2000, 5.7333375166666665), eventDoc('b', 1000, 0.2)] } as any);
+
+    const list = await new FirestoreSource([]).getBlockages('794980D', 7);
+
+    expect(list.map((e) => e.durationMin)).toEqual([6, 1]); // never "0 min"
   });
 
   it('reads only the newest blockage for "last blockage", or null with none', async () => {

@@ -25,10 +25,19 @@ class Track:
     now: float  # the latest reading of any kind
     speeds_mps: list[float] = field(default_factory=list[float])  # every strong reading, signed
     last_in_band_t: float | None = None  # latest range frame with the track band train-sized
+    in_band_since_t: float | None = None  # where that stretch began, across gaps between cars
 
     @property
     def duration_s(self) -> float:
         return self.last_t - self.start_t
+
+    @property
+    def in_band_s(self) -> float:
+        """How long the track band has stayed train-sized. Not the track's own duration: steady road
+        traffic is one long track, so that says nothing about what is on the rails."""
+        if self.last_in_band_t is None or self.in_band_since_t is None:
+            return 0.0
+        return self.last_in_band_t - self.in_band_since_t
 
     @property
     def median_speed_mps(self) -> float:
@@ -87,6 +96,10 @@ class TrackBuilder:
 
         if track is not None:
             track.now = reading.t
-            track.last_in_band_t = last_in_band_t
+            if last_in_band_t is not None:
+                previous = track.last_in_band_t
+                if previous is None or last_in_band_t - previous > s.gap_s:
+                    track.in_band_since_t = last_in_band_t
+                track.last_in_band_t = last_in_band_t
         self._track = track
         return track

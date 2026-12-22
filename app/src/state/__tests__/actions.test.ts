@@ -1,9 +1,10 @@
 
-import { muteToday, setTheme, startApp, toggleFollow } from '../actions';
+import { muteToday, setPrefs, setTheme, startApp, toggleFollow } from '../actions';
 import { source } from '@/data';
 import { stepAlerts, shouldDeliver } from '@/domain/alerts';
 import { deliverAlert } from '@/lib/alert-delivery';
 import { getState, setState, setUi } from '../store';
+import { registerDevice } from '@/lib/push';
 import { savePrefs } from '../prefs';
 import type { SourceSnapshot } from '@/domain/types';
 import type { AppState } from '../store';
@@ -238,5 +239,24 @@ describe('muteToday', () => {
 
     expect(jest.mocked(savePrefs).mock.calls[0][0].mutedDay).toBe('2026-10-31'); // localDay is mocked
     expect(jest.mocked(setUi)).toHaveBeenCalledWith(expect.objectContaining({ snack: expect.objectContaining({ text: 'Train alerts muted until tomorrow.', undo: expect.any(Function) }) }));
+  });
+
+  // Live alerts come from the server, so it has to know (OQ22).
+  test('tells the server to hold train alerts until the end of the local day', () => {
+    jest.mocked(getState).mockReturnValue({ prefs: { following: ['794980D'], mutedDay: '2026-10-31' }, permission: 'granted' } as unknown as AppState);
+
+    muteToday();
+
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    expect(jest.mocked(registerDevice)).toHaveBeenCalledWith(['794980D'], expect.objectContaining({ mutedUntil: midnight }));
+  });
+
+  test('turning it off, or a mute from an earlier day, clears it on the server', () => {
+    jest.mocked(getState).mockReturnValue({ prefs: { following: [], mutedDay: '2026-10-30' }, permission: 'granted' } as unknown as AppState);
+
+    setPrefs({ mutedDay: null });
+
+    expect(jest.mocked(registerDevice)).toHaveBeenCalledWith([], expect.objectContaining({ mutedUntil: null }));
   });
 });

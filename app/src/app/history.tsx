@@ -87,7 +87,7 @@ export default function HistoryScreen() {
         <View style={styles.empty}>
           <ClockIcon size={44} color={theme.textSecondary} />
           <T v="stateLine">No blockages recorded yet.</T>
-          <T color={theme.textSecondary}>History starts from when this sensor went live on [launch date].</T>
+          <T color={theme.textSecondary}>History starts from when this sensor went live.</T>
         </View>
       ) : stats === undefined ? null : (
         <SectionList

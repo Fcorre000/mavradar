@@ -97,7 +97,7 @@ export default function StatusScreen() {
         onContentSizeChange={(_, content) => setScrollBox((b) => ({ ...b, content }))}
         contentContainerStyle={[styles.content, { paddingHorizontal: appStyle.space.screen, gap: appStyle.space.section }]}>
         {appStyle.crossingModel ? <CrossingModel state={e.state} /> : <CrossingScene state={e.state} name={crossing.name} />}
-        <StatusCard e={e} copy={copy} typical={typical} onRetry={demo.retry} />
+        <StatusCard e={e} copy={copy} typical={typical} onRetry={source.kind === 'demo' ? demo.retry : undefined} />
         <T>{copy.explanation}</T>
 
         <TodayTimeline events={events} e={e} now={snapshot.now} onPress={() => router.navigate('/history')} />

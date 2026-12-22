@@ -120,7 +120,8 @@ def _write(path: Path, text: str) -> None:
 
 
 class BandWatcher:
-    """Keeps whether the track band was occupied in the latest range frame, and when it last was."""
+    """Keeps whether the track band was occupied in the latest range frame, when it last was, and
+    since when frames have shown it empty."""
 
     def __init__(self, background: BackgroundMap, settings: DetectorSettings) -> None:
         self._map = background
@@ -128,16 +129,27 @@ class BandWatcher:
         self._occupied = False
         self._frame_t: float | None = None
         self.last_occupied_t: float | None = None
+        self.empty_since_t: float | None = None
 
     def add(self, reading: Reading) -> None:
         if isinstance(reading, RangeFrame):
+            unseen = self._stale(reading.t)  # nobody knows what the band held in between
             self._occupied = self._map.track_occupied(reading, self._settings)
             self._frame_t = reading.t
             if self._occupied:
                 self.last_occupied_t = reading.t
+                self.empty_since_t = None
+            elif self.empty_since_t is None or unseen:
+                self.empty_since_t = reading.t
 
     def occupied(self, now: float) -> bool:
         """False once frames stop arriving, so a radar that goes quiet can't leave a train stopped."""
-        if self._frame_t is None or now - self._frame_t > self._settings.frame_stale_s:
-            return False
-        return self._occupied
+        return self._occupied and not self._stale(now)
+
+    def empty_s(self, now: float) -> float:
+        """How long range frames have shown the band empty. Zero once they stop: no frames is no
+        proof that the train has gone."""
+        return 0.0 if self.empty_since_t is None or self._stale(now) else now - self.empty_since_t
+
+    def _stale(self, now: float) -> bool:
+        return self._frame_t is None or now - self._frame_t > self._settings.frame_stale_s

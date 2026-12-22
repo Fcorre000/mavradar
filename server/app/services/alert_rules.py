@@ -45,7 +45,13 @@ def in_window(t: time, start: time, end: time) -> bool:
 
 
 def local_now(device: Device, ctx: AlertContext) -> datetime:
-    return ctx.now.astimezone(ZoneInfo(device.doc.time_zone or DEFAULT_TIME_ZONE))
+    try:
+        zone = ZoneInfo(device.doc.time_zone or DEFAULT_TIME_ZONE)
+    except (KeyError, ValueError, OSError):
+        # A name this server doesn't know (not found is a KeyError). Any app user can write one, and
+        # raising here would stop the alert for every follower.
+        zone = ZoneInfo(DEFAULT_TIME_ZONE)
+    return ctx.now.astimezone(zone)
 
 
 class AlertModeRule:
@@ -102,6 +108,14 @@ class AlertTypeRule:
                 return types.cleared if types else True
             case _:
                 assert_never(ctx.kind)
+
+
+class MutedRule:
+    """Mute today (OQ22): no train alerts until the end of the phone's local day, as the app saved it."""
+
+    def allows(self, device: Device, ctx: AlertContext) -> bool:
+        until = device.doc.muted_until
+        return until is None or ctx.now >= until
 
 
 class QuietHoursRule:

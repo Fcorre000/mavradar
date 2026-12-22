@@ -45,9 +45,10 @@ class RuleBasedClassifier:
             return Verdict.TRAIN_STOPPED if occupied and still_s >= s.stop_s else Verdict.NOT_A_TRAIN
         moving = track.median_speed_mps >= s.min_speed_mps
         in_band = track.in_band(s.band_window_s)
-        # Present: long enough, at train speed, and in the track band. All three, so a truck
-        # (too short), a walker (too slow) or anything off the track can't block the crossing.
-        if track.duration_s >= s.present_duration_s and moving and in_band:
+        # Present: in the track band, long enough, at train speed. All three, so a truck on the
+        # rails (too short, even in a long line of traffic), a walker (too slow) or anything off
+        # the track can't block the crossing.
+        if in_band and track.in_band_s >= s.present_duration_s and moving:
             return Verdict.TRAIN_PRESENT
         # Approaching: heading for the crossing, or already reaching it but not yet confirmed as
         # present. The "or" matters: once a train reaches the crossing it moves across, not toward

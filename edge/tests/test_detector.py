@@ -174,6 +174,63 @@ def test_the_clear_waits_for_the_hold() -> None:
     assert changes(run(train_then(gap_s=0, then=0, quiet_s=15)))[-1] == (R.BLOCKED, R.CLEAR)
 
 
+# Road traffic: a steady line of cars is one long movement, and nothing says how far away it is
+
+
+def radar(start: float, seconds: float, mps: float | None, band: tuple[float, ...] | None) -> list[Reading]:
+    """Ten frames a second for `seconds`: something moving at `mps`, and what the track band shows."""
+    readings: list[Reading] = []
+    for i in range(round(seconds * 10)):
+        t = start + i / 10
+        if mps is not None:
+            readings.append(SpeedReport(t, (Speed(mps, 90),)))
+        if band is not None:
+            readings.append(RangeFrame(t, MAP.bin_size_m, band))
+    return readings
+
+
+def test_a_truck_on_the_rails_in_steady_traffic_doesnt_block() -> None:
+    events = run(
+        radar(100, 20, 12, MAP.normal) + radar(120, 6, 12, TRAIN_FRAME) + radar(126, 60, 12, MAP.normal)
+    )
+
+    assert R.BLOCKED not in [e.to_state for e in events]
+
+
+def test_traffic_after_a_train_doesnt_hold_it_blocked() -> None:
+    events = run(radar(100, 60, -11, TRAIN_FRAME) + radar(160, 120, -12, MAP.normal))
+
+    assert changes(events)[-1] == (R.BLOCKED, R.CLEAR)
+    # Dated when the train left the band, not when the detector was sure.
+    assert events[-1].occurred_at == START + timedelta(seconds=160)
+
+
+def test_a_clear_is_never_dated_before_the_approach_it_ends() -> None:
+    # The band was empty all along, long before anything approached.
+    events = run(
+        radar(100, 60, None, MAP.normal) + radar(160, 8, 12, MAP.normal) + radar(168, 20, None, MAP.normal)
+    )
+
+    assert changes(events) == [(R.CLEAR, R.APPROACHING), (R.APPROACHING, R.CLEAR)]
+    assert events[1].occurred_at > events[0].occurred_at
+
+
+def test_a_moving_train_the_band_loses_for_a_while_stays_blocked() -> None:
+    # Low, empty cars: a wrong clear in front of a moving train is worse than a late one.
+    events = run(
+        radar(100, 30, -11, TRAIN_FRAME) + radar(130, 20, -11, MAP.normal) + radar(150, 10, -11, TRAIN_FRAME)
+    )
+
+    assert changes(events)[-1] == (R.APPROACHING, R.BLOCKED)
+
+
+def test_motion_with_no_range_frames_never_clears() -> None:
+    # The radar lost its range output (a reset, say): nothing shows the band is empty.
+    events = run(radar(100, 30, -11, TRAIN_FRAME) + radar(130, 120, -11, None))
+
+    assert changes(events)[-1] == (R.APPROACHING, R.BLOCKED)
+
+
 # Faults
 
 

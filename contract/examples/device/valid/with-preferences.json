@@ -21,5 +21,6 @@
       "end": "09:00"
     }
   ],
-  "timeZone": "America/Chicago"
+  "timeZone": "America/Chicago",
+  "mutedUntil": "2026-10-09T05:00:00.000Z"
 }

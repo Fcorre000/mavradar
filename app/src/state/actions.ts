@@ -32,12 +32,11 @@ export function startApp(onOpenCrossing: (crossingId: string) => void) {
     savePrefs(prefs);
     applyAppearance(prefs.appearance);
     // Only after prefs load: the sync writes the saved follow list, never the empty default.
-    getAlertPermission()
-      .then((permission) => {
-        setState({ permission });
-        if (permission === 'granted') syncDevice();
-      })
-      .catch(() => {});
+    refreshPermission();
+    // Notifications can be switched in the phone's settings, where Settings sends people.
+    RNAppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshPermission();
+    });
   });
   if (source.kind === 'live') {
     // Firestore only answers a signed-in user. Subscribe as soon as there is one. If signing in
@@ -61,6 +60,17 @@ export function startApp(onOpenCrossing: (crossingId: string) => void) {
   }
   registerAlertActions().catch(() => {});
   onAlertTapped((crossingId, action) => answerAlert(crossingId, action, onOpenCrossing));
+}
+
+/** Reads the notification permission, and registers this phone when it has just been granted. */
+function refreshPermission() {
+  getAlertPermission()
+    .then((permission) => {
+      const before = getState().permission;
+      setState({ permission });
+      if (permission === 'granted' && before !== 'granted') syncDevice();
+    })
+    .catch(() => {});
 }
 
 /** A tap on an alert: its Directions or Mute today button, or the alert itself (open the crossing). */
@@ -124,7 +134,8 @@ export function setPrefs(patch: Partial<Prefs>) {
   patch.alertTypes !== undefined ||
   patch.minBlockMin !== undefined ||
   patch.quiet !== undefined ||
-  patch.commute !== undefined;
+  patch.commute !== undefined ||
+  patch.mutedDay !== undefined;
   if (shouldSync && getState().permission === 'granted') {
     syncDevice();
 }
@@ -157,6 +168,8 @@ function applyAppearance(appearance: Prefs['appearance']) {
 
 function syncDevice() {
   const prefs = getState().prefs;
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0); // the end of today, on a 23 or 25 hour day too
 
   const preferences: DevicePreferences = {
     alertTypes: prefs.alertTypes,
@@ -165,6 +178,7 @@ function syncDevice() {
 
     commuteWindows: prefs.commute === 1 ? [{ days: [1, 2, 3, 4, 5], start: '07:00', end: '09:00' }, { days: [1, 2, 3, 4, 5], start: '16:00', end: '19:00' }] : null,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    mutedUntil: prefs.mutedDay === localDay(Date.now()) ? midnight : null,
   };
   // Fails softly where push isn't available (Expo Go, simulators, no network).
   registerDevice(prefs.following, preferences).catch(() => {});

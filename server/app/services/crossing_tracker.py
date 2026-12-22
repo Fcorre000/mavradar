@@ -173,22 +173,30 @@ class CrossingTracker:
             finished=_finished(old, event),
         )
 
-    def reconcile(self, crossing_id: str, state: ReportedState, at: datetime) -> ReconcileOutcome | None:
+    def reconcile(
+        self, crossing_id: str, state: ReportedState, at: datetime, *, events_waiting: bool = False
+    ) -> ReconcileOutcome | None:
         """Adopt the state a heartbeat reports (UC2 3a and 3b), or None when nothing changes. `at` is
         the heartbeat's sentAt: the node's clock, like an event's occurredAt, so an event the node
-        saw after this heartbeat was built is never overwritten by it."""
+        saw after this heartbeat was built is never overwritten by it.
+
+        `events_waiting`: the node still holds events a heartbeat overtook. Its state is adopted all
+        the same, except the end of a blockage: that waits for the clear event, which has the real
+        time for History and sends the cleared alert."""
         current = self._crossings.get(crossing_id)
         if current is not None:
             if at < current.occurred_at or state is current.reading.state:
                 return None
         before = current.reading.state if current else S.SENSOR_OFFLINE
         old = current.reading if current else None
-        self._crossings[crossing_id] = _Current(_next(old, before, state, at), at)
         # A blockage stays open through an outage, so check for one rather than the state before.
-        was_open = old is not None and old.since is not None
-        return ReconcileOutcome(
-            before=before, after=state, ended_blockage=was_open and state in (S.CLEAR, S.APPROACHING)
-        )
+        ended = old is not None and old.since is not None and state in (S.CLEAR, S.APPROACHING)
+        if ended and events_waiting:
+            return None
+        # Not dated `at`: only an event moves the event clock, so one still on its way applies.
+        last_event_at = current.occurred_at if current else _RESTORED_AT
+        self._crossings[crossing_id] = _Current(_next(old, before, state, at), last_event_at)
+        return ReconcileOutcome(before=before, after=state, ended_blockage=ended)
 
 
 def _finished(old: CrossingReading | None, event: CrossingEventIn) -> FinishedBlockage | None:
